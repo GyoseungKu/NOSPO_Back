@@ -1,6 +1,8 @@
 package kr.nospo.identity.web;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -38,6 +40,14 @@ public class EmailVerificationController {
 
     @Operation(summary = "가입 인증 메일 요청", description = "회원가입에 사용할 이메일로 인증 메일 발송을 요청합니다.")
     @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "202", description = "인증 요청 접수")
+    @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "403",
+            description = "허용되지 않은 Origin 또는 브라우저 요청 조건 위반. 로컬 Swagger는 현재 서버를 선택하고 Swagger의 Origin을 AUTH_ALLOWED_ORIGINS에 추가합니다.",
+            content = @Content(mediaType = "application/json", examples = @ExampleObject(value = """
+                    {
+                      "meta": {"requestId": "de191778-232e-4629-bba2-b42643270412"},
+                      "error": {"message": "요청을 처리할 수 없습니다.", "code": "ORIGIN_NOT_ALLOWED", "details": []}
+                    }
+                    """)))
     @PostMapping("/signup/email-verifications")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public ApiResponse<EmailVerificationService.Issued> issue(

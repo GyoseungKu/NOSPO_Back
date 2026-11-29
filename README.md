@@ -16,8 +16,8 @@ Java 21과 MySQL 8.4가 필요합니다. MySQL에 로컬용 빈 데이터베이�
 | --- | --- |
 | `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | MySQL 접속. 예시 URL은 `jdbc:mysql://localhost:3306/nospo?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true` |
 | `AUTH_ENCRYPTION_KEY`, `AUTH_HMAC_KEY`, `AUTH_JWT_KEY` | 각각 별도로 생성한 32바이트 난수의 Base64 값. 재시작 후에도 같은 키를 사용 |
-| `AUTH_ALLOWED_ORIGINS` | 실제 프론트 Origin을 쉼표로 구분. 로컬 예시는 `http://localhost:3000` |
-| `AUTH_EMAIL_CONFIRM_URL` | 이메일 인증용 프론트 페이지. query·fragment 없이 설정 |
+| `AUTH_ALLOWED_ORIGINS` | 실제 프론트 Origin을 쉼표로 구분. 로컬 예시는 `http://localhost:5173` |
+| `AUTH_EMAIL_CONFIRM_URL` | 이메일 인증용 프론트 페이지. 배포 예시는 `https://nospo.cloud/auth/email-confirm`. query·fragment 없이 설정 |
 | `AUTH_SECURE_COOKIE` | HTTPS는 `true`. 로컬 HTTP에 한해 `false` |
 | `KAKAO_REDIRECT_URI`, `KAKAO_FRONTEND_CALLBACK`, `KAKAO_RETURN_PATHS` | 백엔드 `/api/v1/auth/kakao/callback`의 전체 URL, 프론트 콜백 URL, 쉼표로 구분한 허용 상대 경로. 로컬 HTTP 콜백은 루프백 주소와 `AUTH_SECURE_COOKIE=false` 필요 |
 | `KAKAO_CLIENT_ID`, `KAKAO_CLIENT_SECRET` | 카카오 로그인에 사용하는 REST API 키와 Secret. 책 검색은 동일 REST API 키 사용 |
@@ -36,9 +36,25 @@ Windows에서는 `gradlew.bat bootRun`을 사용합니다. 기본 포트는 8080
 
 첫 가입 전에 관리자 약관 API나 운영용 초기 마이그레이션을 통해 승인된 **필수 SERVICE·PRIVACY 약관**을 발행해야 합니다. 관리자 API는 이미 활성화된 관리자 계정이 필요합니다. 현행 약관이 없으면 가입은 `503 TERMS_NOT_CONFIGURED`를 반환합니다.
 
+## 배포 주소
+
+운영 배포에서 사용할 API 기본 주소는 `https://api.nospo.cloud/api/v1`입니다. 운영 환경에 아래 값을 적용합니다.
+
+```properties
+AUTH_ALLOWED_ORIGINS=https://api.nospo.cloud,https://nospo.cloud,https://www.nospo.cloud,https://dev.nospo.cloud
+AUTH_EMAIL_CONFIRM_URL=https://nospo.cloud/auth/email-confirm
+AUTH_SECURE_COOKIE=true
+KAKAO_REDIRECT_URI=https://api.nospo.cloud/api/v1/auth/kakao/callback
+KAKAO_FRONTEND_CALLBACK=https://www.nospo.cloud/auth/kakao/callback
+```
+
+카카오 개발자 콘솔에도 `KAKAO_REDIRECT_URI`를 정확히 등록합니다. 프록시에서 HTTPS를 종료하고 HTTP로 전달한다면 `SERVER_FORWARD_HEADERS_STRATEGY=framework`를 운영 환경에 설정해 백엔드가 콜백의 공개 URL을 `https://api.nospo.cloud`로 인식하도록 합니다. 전달 헤더는 신뢰하는 프록시에서 외부 입력을 덮어쓰고, 백엔드에는 해당 프록시를 통해서만 접근하도록 구성합니다. [인증 운영 설정](docs/Auth_API_Implementation.md#환경변수와-운영-설정)
+
 ## API 문서
 
-- [Swagger UI](http://localhost:8080/swagger-ui.html)에서 로컬 서버를 열고 **Authorize**에 액세스 토큰을 입력합니다.
+- [Swagger UI](http://localhost:8080/swagger-ui.html)에서 **현재 서버**를 선택하고, 인증이 필요한 API는 **Authorize**에 액세스 토큰을 입력합니다.
+- 배포 후에는 [운영 Swagger UI](https://api.nospo.cloud/swagger-ui.html)에서 확인합니다.
+- Swagger에서 쓰기 요청이 `403 ORIGIN_NOT_ALLOWED`를 반환하면 `AUTH_ALLOWED_ORIGINS`에 브라우저 주소의 Origin을 추가하고 백엔드를 재시작합니다. `http://localhost:8080`과 `http://127.0.0.1:8080`은 각각 추가해야 하며, 이 주소들은 로컬 실행 설정에 사용합니다.
 - [OpenAPI JSON](http://localhost:8080/v3/api-docs)을 도구에 가져올 수 있습니다.
 - API 기본 경로는 `/api/v1`입니다. 본인·관리자 요청은 `Authorization: Bearer <accessToken>`을 사용합니다.
 

@@ -317,13 +317,13 @@ Content-Type: application/json
 | --- | --- |
 | KAKAO_CLIENT_ID | 카카오 REST API 키 |
 | KAKAO_CLIENT_SECRET | 해당 키의 Client Secret, 서버 비밀 저장소에서 주입 |
-| KAKAO_REDIRECT_URI | https://api.example/api/v1/auth/kakao/callback |
-| KAKAO_FRONTEND_CALLBACK | https://web.example/auth/kakao/callback |
+| KAKAO_REDIRECT_URI | `https://api.nospo.cloud/api/v1/auth/kakao/callback` |
+| KAKAO_FRONTEND_CALLBACK | `https://www.nospo.cloud/auth/kakao/callback` |
 | KAKAO_RETURN_PATHS | /,/shelf 등 허용 상대경로 |
 | KAKAO_CLEANUP_ENABLED | 만료 정리 실행 여부, 기본 true |
-| AUTH_ALLOWED_ORIGINS | https://web.example 등 기존 CORS 허용 Origin |
+| AUTH_ALLOWED_ORIGINS | `https://api.nospo.cloud,https://nospo.cloud,https://www.nospo.cloud,https://dev.nospo.cloud` |
 | AUTH_SECURE_COOKIE | 운영 true |
-| AUTH_EMAIL_CONFIRM_URL | 기존 이메일 확인 화면 주소. 이메일 로그인 추가 링크도 재사용하며 fragment의 purpose로 구분 |
+| AUTH_EMAIL_CONFIRM_URL | `https://nospo.cloud/auth/email-confirm`. 이메일 로그인 추가 링크도 재사용하며 fragment의 purpose로 구분 |
 
 카카오 개발자 콘솔에서 로그인을 활성화하고 REST API 키의 Redirect URI에 KAKAO_REDIRECT_URI를 정확히 등록합니다. 같은 키의 Client Secret을 활성화·주입하고 필요한 이메일·닉네임 동의 항목을 설정합니다. 이메일 미제공도 처리합니다. 프론트 콜백과 카카오 Redirect URI는 별개입니다. 참고: [카카오 설정하기](https://developers.kakao.com/docs/ko/kakaologin/prerequisite), [REST API](https://developers.kakao.com/docs/ko/kakaologin/rest-api).
 

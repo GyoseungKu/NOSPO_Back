@@ -112,7 +112,7 @@ class SwaggerUiTests {
                 .andExpect(jsonPath("$.info.title").value("NOSPO API"))
                 .andExpect(jsonPath("$.servers.length()").value(2))
                 .andExpect(jsonPath("$.servers[0].url").value("/"))
-                .andExpect(jsonPath("$.servers[1].url").value("https://nospo.syu-likelion.org"));
+                .andExpect(jsonPath("$.servers[1].url").value("https://api.nospo.cloud"));
         mvc.perform(get("/v3/api-docs/swagger-config"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.url").value("/v3/api-docs"));

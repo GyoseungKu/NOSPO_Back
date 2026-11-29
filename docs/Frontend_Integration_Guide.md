@@ -6,11 +6,11 @@
 
 | 항목 | 브라우저에서 처리할 내용 |
 | --- | --- |
-| API 주소 | 환경별 백엔드 주소를 사용합니다. 로컬 예시는 `http://localhost:8080/api/v1`입니다. |
+| API 주소 | 운영 `https://api.nospo.cloud/api/v1`, 로컬 `http://localhost:8080/api/v1`을 사용합니다. 아래 `requestJson` 예제의 `apiOrigin`에는 `/api/v1` 앞의 주소를 전달합니다. |
 | Swagger | 백엔드의 `/swagger-ui.html`을 열고 **현재 서버**를 선택합니다. **Authorize**에 액세스 토큰을 입력합니다. |
 | Bearer | 본인·관리자 API에 `Authorization: Bearer <accessToken>`을 보냅니다. |
 | 쿠키 | 로그인·가입·재발급·로그아웃·OAuth 교환과 관리자 공지 요청에 `credentials: "include"`를 사용합니다. |
-| CORS | 프론트의 프로토콜·호스트·포트가 백엔드 `AUTH_ALLOWED_ORIGINS`와 일치해야 합니다. 예를 들어 `https://dev.nospo.cloud`와 `http://dev.nospo.cloud`는 서로 다른 Origin입니다. |
+| CORS | `https://nospo.cloud`, `https://www.nospo.cloud`, `https://dev.nospo.cloud`를 백엔드 `AUTH_ALLOWED_ORIGINS`에 등록합니다. API 서버에서 Swagger를 실행하려면 `https://api.nospo.cloud`도 포함합니다. |
 | 파일 | multipart 필드명은 `file`입니다. `FormData`는 브라우저가 boundary를 포함한 `Content-Type`을 설정합니다. |
 
 Access 토큰은 15분 유효합니다. Refresh 쿠키는 HttpOnly이고 `SameSite=Lax`, `Path=/api/v1/auth`를 사용합니다. 프론트와 API가 서로 다른 사이트에 있다면 CORS가 허용돼도 쿠키 전송이 제한될 수 있습니다. 쿠키가 필요한 운영 흐름은 동일 사이트 주소나 프론트의 동일 출처 API 프록시로 연결하고, 실제 브라우저에서 로그인 후 재발급을 확인합니다. [인증 구현 계약](Auth_API_Implementation.md)
@@ -87,7 +87,7 @@ export async function requestJson<T>(
 
 ### 카카오 OAuth와 재인증
 
-로그인은 브라우저를 `GET /auth/kakao/authorize?returnPath=/shelf`로 이동시킵니다. `returnPath`에는 서버가 허용한 상대 경로를 사용합니다. 프론트 콜백에서 `exchangeCode` 또는 오류 코드를 읽고 주소에서 제거합니다. 정상 코드는 `POST /auth/kakao/exchange`에 `{ "exchangeCode": "..." }`로 한 번 교환합니다.
+로그인은 브라우저를 `GET /auth/kakao/authorize?returnPath=/shelf`로 이동시킵니다. `returnPath`에는 서버가 허용한 상대 경로를 사용합니다. 운영 프론트 콜백 `https://www.nospo.cloud/auth/kakao/callback`에서 `exchangeCode` 또는 오류 코드를 읽고 주소에서 제거합니다. 정상 코드는 `POST /auth/kakao/exchange`에 `{ "exchangeCode": "..." }`로 한 번 교환합니다.
 
 | `data.result` | 다음 동작 |
 | --- | --- |
