@@ -1,7 +1,9 @@
 # NOSPO Back-End
 
-NOSPO의 Spring Boot API 서버입니다. 이메일·카카오 계정과 약관, 도서 검색·서재·독서 기록, 판본별 Wiki, AI 질문·관계도·토큰, 공지사항을 제공합니다.
+NOSPO의 Spring Boot API 서버입니다. 회원이 도서를 서재에 등록하고 독서 진도를 관리합니다. 같은 판본의 승인 Wiki를 읽은 범위까지 열람하고, 그 범위에서 AI 질문과 관계도를 사용할 수 있습니다.
 
+- [프론트엔드 연동 가이드](docs/Frontend_Integration_Guide.md)
+- [보안·동시성·성능 점검 보고서](docs/NOSPO_Security_Concurrency_Performance_Review.md)
 - [기능·API 명세 v2.1](docs/NOSPO_Function_API_v2.1.md)
 - [API 요약표](docs/NOSPO_API_Summary.xlsx)
 - [모듈 구조](docs/NOSPO_Multi_Module_Study_Guide.md)
@@ -40,21 +42,35 @@ Windows에서는 `gradlew.bat bootRun`을 사용합니다. 기본 포트는 8080
 - [OpenAPI JSON](http://localhost:8080/v3/api-docs)을 도구에 가져올 수 있습니다.
 - API 기본 경로는 `/api/v1`입니다. 본인·관리자 요청은 `Authorization: Bearer <accessToken>`을 사용합니다.
 
-## 주요 흐름
+## 기능과 API
 
-| 기능 | API 사용 순서 |
-| --- | --- |
-| 가입·로그인 | `GET /terms` → 이메일 인증 발송·링크 확인 → `POST /auth/signup`. 가입과 로그인은 Access JWT와 Refresh 쿠키를 발급합니다. [인증 계약](docs/Auth_API_Implementation.md) |
-| 약관 관리 | `POST /admin/terms/versions`로 버전 초안을 저장한 뒤 `PUT /admin/terms/versions/{termVersionId}/publication`에서 시행일과 재동의 여부를 지정합니다. 시행 전에는 관리자에게만 보입니다. |
-| Book·서재 | `GET /books/search` → `POST /me/shelf` → 응답의 영구 `data.book.bookId`로 교체. 진도 변경에 GET 응답의 `ETag`를 `If-Match`로 보냅니다. [Book 개발 문서](docs/NOSPO_Book_Development.md) |
-| Wiki | 같은 도서를 서재에 등록 → `POST /wiki/drafts` → 인물·단체·프로필·항목·관계·이미지 편집 → 제출 → 관리자 승인. 공개 위키는 현재 독서 진도 범위로 조회합니다. |
-| AI 질문 | `POST /ai/questions` → 응답의 `eventsUrl`로 SSE 연결 → `GET /ai/jobs/{jobId}` 또는 질문 결과 조회. 재연결은 마지막 이벤트 ID를 `Last-Event-ID`로 보냅니다. |
-| AI 관계도 | `POST /ai/graphs` → `GET /ai/jobs/{jobId}` → 응답의 `result.graphId`로 `GET /ai/graphs/{graphId}`. 재생성은 이전 관계도 ID를 지정합니다. |
-| 토큰 | 가입 5개 지급. 질문·관계도는 1개 예약, 성공 시 차감, 실패 시 해제합니다. 회원 거래 목록·상세, 관리자 지급·회수·전액 환불, 위키 승인 보상을 지원합니다. [AI·토큰 상세](docs/AI_Credit_API_Implementation.md) |
-| 탈퇴 | `GET /me/withdrawal-info`에서 현재 서버 정책을 확인합니다. 현재는 탈퇴 후 30일 복구 정책을 사용하며, 이 부분은 v2.1의 복구 없는 삭제 정책과 차이가 있습니다. [탈퇴 구현](docs/Withdrawal_API_Implementation.md) · [계정 복구](docs/Recovery_API_Implementation.md) |
-| 공지 | 공개 목록·상세와 관리자 등록·수정·삭제·이미지 업로드를 제공합니다. [공지 API 및 프론트 연동](docs/NOSPO_Notice_Development.md) |
+표의 경로에는 `/api/v1`을 붙입니다. 전체 필드·상태 코드·요청 모델은 기능·API 명세와 실행 중인 OpenAPI에서 확인할 수 있습니다.
 
-Wiki 편집 시 마지막 응답의 `ETag`를 다음 `If-Match`에 사용합니다. 이미지 업로드는 multipart 필드 `file`로 요청하고, 반환된 `assetId`를 프로필의 `imageAssetId`에 저장합니다. 검수 제출·결정, AI 생성, 토큰 조정·환불에는 UUID `Idempotency-Key`를 전달합니다. 첫 Wiki 승인 예시는 `{"rewardAmount":0,"rewardReason":"공개 범위 검수 완료","expectedWikiVersion":0}`입니다.
+| 기능 | 대표 API | 구현 범위 |
+| --- | --- | --- |
+| 인증·회원가입 | `POST /auth/login`, `POST /auth/token/refresh`, `POST /auth/signup`, `GET /auth/kakao/authorize`, `POST /auth/kakao/exchange` | 이메일 인증 가입, 카카오 OAuth, 재인증, 이메일·카카오 로그인 수단 추가, 비밀번호 재설정. [인증 계약](docs/Auth_API_Implementation.md) |
+| 내 정보·탈퇴 | `GET /me`, `GET /me/profile-image`, `GET /me/withdrawal-info`, `POST /me/withdrawal` | 닉네임·연락처·이메일·비밀번호·프로필 관리, 탈퇴 및 복구. [프로필](docs/Member_Profile_API_Implementation.md) · [탈퇴](docs/Withdrawal_API_Implementation.md) · [복구](docs/Recovery_API_Implementation.md) |
+| 약관·재동의 | `GET /terms`, `GET /me/consents/pending`, `POST /me/consents`, `/admin/terms/versions` | 가입 약관 조회, 동의 이력과 필수 재동의, 관리자 약관 초안 등록·조회·시행 설정 |
+| 도서·서재 | `GET /books/search`, `GET /books/{bookId}`, `GET /books/{bookId}/structure`, `/me/shelf` | 제목·저자·ISBN 검색, 판본 상세, 웹소설 회차, 최근 검색, 서재 추가·삭제. 검색 결과를 등록한 뒤에는 응답의 영구 `data.book.bookId`를 사용. [Book 개발 문서](docs/NOSPO_Book_Development.md) |
+| 독서 진도·통계 | `GET/PATCH /me/shelf/{bookId}/progress`, `GET /me/reading/records`, `GET /me/reading/current`, `GET /me/reading/summary`, `GET /me/reading/calendar` | 진도 갱신, 기록, 현재 읽는 책, 기간 통계와 월별 캘린더. 일반 도서는 `PAGE`, 웹소설은 `EPISODE`. 통계는 최고 진도 증가분을 집계 |
+| Wiki 조회·편집 | `GET /books/{bookId}/wiki`, `/wiki/drafts`, `/wiki/assets/{assetId}` | 현재 진도 안의 승인된 인물·단체·프로필·항목·관계·이미지 조회. 본인 초안 저장과 수정 |
+| Wiki 검수 | `POST /wiki/drafts/{draftId}/submissions`, `GET /me/wiki/submissions`, `/admin/wiki/submissions` | 제출본 고정, 관리자 비교·승인·수정 요청·반려, 재작성, 활동 이력과 검수 요약. 승인 시 공개 버전과 지정 보상을 함께 확정 |
+| AI 질문·관계도 | `POST /ai/questions`, `POST /ai/graphs`, `GET /ai/jobs/{jobId}`, `GET /ai/questions/{questionId}/events` | 승인 Wiki 범위에서 질문, 스트리밍, 대화 이력, 관계도 생성·재생성 및 결과 조회. [AI 구현 문서](docs/AI_Credit_API_Implementation.md) |
+| AI 토큰 | `GET /ai/credit-policy`, `GET /me/ai/credits`, `GET /me/ai/credit-transactions`, `/admin/members/{memberId}/ai/*` | 가입 5개 지급. 질문·관계도는 1개 예약 후 성공 시 차감. 거래 이력, 관리자 지급·회수·전액 환불, Wiki 승인 보상 |
+| 공지 | `GET /notices`, `GET /notices/{noticeId}`, `/admin/notices` | 게시 공지 조회, 관리자 등록·수정·삭제·이미지 업로드. 관리자 쓰기는 Bearer 인증과 전용 CSRF 토큰 사용. [공지 연동 문서](docs/NOSPO_Notice_Development.md) |
+
+### 공통 연동 계약
+
+- 본인·관리자 API는 `Authorization: Bearer <accessToken>`을 사용합니다. 브라우저가 HttpOnly Refresh 쿠키를 처리합니다.
+- 진도와 Wiki 편집은 서버의 최근 `ETag`를 `If-Match`로 보냅니다. 가입, 계정 연결 완료, Wiki 제출·결정, AI 생성, 토큰 조정·환불에는 요청별 UUID `Idempotency-Key`를 사용합니다.
+- 독서 진도의 `currentPosition`이 Wiki·AI의 공개 상한입니다. 예전에 생성한 결과도 현재 진도가 낮아지면 조회 범위가 제한됩니다.
+- 목록은 `items`, `nextCursor`, `hasNext`로 페이지를 이어갑니다. 인증, 요청 예제, 화면별 예외 처리는 [프론트엔드 연동 가이드](docs/Frontend_Integration_Guide.md)에 있습니다.
+
+### v2.1과 현재 구현의 차이
+
+- 탈퇴 안내는 현재 서비스 정책에 따라 `recoverable: true`를 반환합니다. 현재 서버는 30일 동안 복구할 수 있고, v2.1 문서에는 복구 없는 삭제가 기재돼 있습니다.
+- v2.1 표에 없는 구현 경로는 프로필 이미지 조회, 관리자 공지 이미지 업로드, 계정 복구 3개입니다. 실제 경로와 호출 조건은 [프론트엔드 연동 가이드](docs/Frontend_Integration_Guide.md)에 정리돼 있습니다.
+- Wiki 초안 목록은 최근 수정 시각순으로 표시합니다. 명세의 공통 기본 정렬은 생성 시각순입니다.
 
 ### AI 로컬 샘플
 
