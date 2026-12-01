@@ -4,6 +4,7 @@ import static kr.nospo.support.SqlIds.*;
 
 import kr.nospo.member.application.ProfileStore;
 import kr.nospo.support.ApiException;
+import kr.nospo.support.PrivateImages;
 
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -15,9 +16,11 @@ import java.util.*;
 @Repository
 public class JdbcProfileStore implements ProfileStore {
     private final JdbcTemplate db;
+    private final PrivateImages images;
 
-    public JdbcProfileStore(JdbcTemplate db) {
+    public JdbcProfileStore(JdbcTemplate db, PrivateImages images) {
         this.db = db;
+        this.images = images;
     }
 
     public void lockActive(UUID member, UUID session, Instant now) {
@@ -59,14 +62,19 @@ public class JdbcProfileStore implements ProfileStore {
     }
 
     public void image(UUID member, byte[] png, Instant now) {
+        String key = png == null ? null : images.upload("profiles", png);
+        db.update("""
+                INSERT INTO private_image_deletion(r2_key)
+                SELECT r2_key FROM member_profile_image WHERE member_id=? AND r2_key IS NOT NULL
+                """, id(member));
         db.update("DELETE FROM member_profile_image WHERE member_id=?", id(member));
         if (png != null)
             db.update(
-                    "INSERT INTO member_profile_image(member_id,png_data,updated_at) VALUES"
-                        + " (?,?,?)",
+                    "INSERT INTO member_profile_image(member_id,png_data,updated_at,r2_key) VALUES (?,?,?,?)",
                     id(member),
-                    png,
-                    at(now));
+                    key == null ? png : null,
+                    at(now),
+                    key);
         db.update(
                 "UPDATE member SET profile_image_key=?,updated_at=? WHERE member_id=?",
                 png == null ? null : "/api/v1/me/profile-image",
@@ -77,10 +85,13 @@ public class JdbcProfileStore implements ProfileStore {
     public Optional<byte[]> image(UUID member) {
         return db
                 .query(
-                        "SELECT png_data FROM member_profile_image WHERE member_id=?",
-                        (r, n) -> r.getBytes(1),
+                        "SELECT r2_key,png_data FROM member_profile_image WHERE member_id=?",
+                        (r, n) -> new StoredProfileImage(r.getString(1), r.getBytes(2)),
                         id(member))
                 .stream()
-                .findFirst();
+                .findFirst()
+                .map(image -> images.read(image.key(), image.png()));
     }
+
+    private record StoredProfileImage(String key, byte[] png) {}
 }

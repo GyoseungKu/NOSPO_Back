@@ -97,6 +97,12 @@ public class JdbcWikiStore implements WikiStore {
 
     @Override
     public boolean deleteDraft(UUID memberId, UUID draftId, long expectedRevision) {
+        db.update("""
+                INSERT INTO private_image_deletion(r2_key)
+                SELECT a.r2_key FROM wiki_asset a JOIN wiki_draft d ON d.draft_id=a.draft_id
+                WHERE d.member_id=? AND d.draft_id=? AND d.status='DRAFT' AND d.revision=?
+                  AND a.r2_key IS NOT NULL
+                """, id(memberId), id(draftId), expectedRevision);
         return db.update("""
                 DELETE FROM wiki_draft WHERE member_id=? AND draft_id=? AND status='DRAFT' AND revision=?
                 """, id(memberId), id(draftId), expectedRevision) == 1;

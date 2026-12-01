@@ -24,6 +24,10 @@ Java 21과 MySQL 8.4가 필요합니다. MySQL에 로컬용 빈 데이터베이�
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `MAIL_FROM` | 메일 전송 설정. 로컬 메일 서버를 쓴다면 호스트와 포트를 직접 지정 |
 | `SMTP_AUTH`, `SMTP_STARTTLS`, `SMTP_STARTTLS_REQUIRED`, `MAIL_WORKER_ENABLED` | SMTP 인증·TLS와 메일 발송 워커 설정 |
 | `OPENAI_API_KEY`, `OPENAI_MODEL` | 실제 AI 질문에 사용. 모델 기본값은 `gpt-5-mini`. Wiki와 관계도에는 모델 키가 필요 없음 |
+| `R2_ENABLED`, `R2_ENDPOINT`, `R2_REGION` | R2 연결 활성화(`true`), Cloudflare S3 API HTTPS 주소, 리전(기본값 `auto`) |
+| `R2_ACCESS_KEY`, `R2_SECRET_KEY` | R2 버킷에 접근하는 S3 API 자격 증명. 서버 환경 또는 Git에서 제외된 `env.properties`에 설정 |
+| `R2_BUCKET`, `R2_BASE_URL` | 이미지 버킷과 그 버킷에 연결된 HTTPS CDN 도메인 |
+| `R2_PRIVATE_IMAGE_KEY` | 위키·프로필·공지 이미지 암호화 키. 무작위 32바이트를 Base64로 인코딩해서 설정하고 운영 인스턴스가 같은 키를 사용하도록 관리 |
 
 키 생성 예시입니다. 각 키에 대해 별도로 실행합니다.
 
@@ -32,7 +36,13 @@ openssl rand -base64 32
 sh gradlew bootRun
 ```
 
-Windows에서는 `gradlew.bat bootRun`을 사용합니다. 기본 포트는 8080입니다. Flyway가 스키마를 적용합니다. 번호는 **Book V12·V13 → Wiki V14 → AI V15·V16 → Wiki 검수 V17 → Book 참조 V18 → 관리자 약관 감사 V19** 순서입니다. 공유 DB에 적용된 기존 Flyway 이력은 병합본을 실행하기 전에 확인하세요.
+Windows에서는 `gradlew.bat bootRun`을 사용합니다. 기본 포트는 8080입니다. Flyway가 스키마를 적용합니다. 통합 마이그레이션은 V20까지 적용하며 V20은 이미지 객체 키와 삭제 대기열을 추가합니다.
+
+### R2 이미지 업로드
+
+- 관리자 Bearer 토큰으로 `PUT /api/v1/admin/books/{bookId}/cover`를 호출합니다. `multipart/form-data`의 `image`에 5 MiB 이하의 정적 JPEG, PNG 또는 WebP 한 장을 넣습니다. 서버는 PNG로 재인코딩하고 공개 CDN에서 응답을 확인한 뒤 `data.coverUrl`을 저장하고 반환합니다. 같은 필드가 도서 상세, 서재, 홈 응답에 제공됩니다.
+- 공개 표지는 `book-covers/{bookId}/{sha256}.png`에 저장하고 `R2_BASE_URL`로 제공합니다. 위키·프로필·공지 이미지는 같은 버킷의 `private/wiki/`, `private/profiles/`, `private/notices/`에 각각 임의 UUID 파일명으로 저장합니다.
+- 비공개 이미지 객체는 AES-256-GCM으로 암호화합니다. 조회는 기존 API 권한을 확인한 뒤 서버에서 복호화해 반환합니다. `R2_ENABLED=false` 환경과 이전에 DB에 저장한 이미지는 DB 저장본을 사용합니다. 운영에서는 기존 객체 복호화를 위해 이미지 키를 백업합니다. R2 이미지의 삭제는 백그라운드에서 재시도하며, 탈퇴한 프로필은 복구 기간 동안 보관합니다.
 
 첫 가입 전에 관리자 약관 API나 운영용 초기 마이그레이션을 통해 승인된 **필수 SERVICE·PRIVACY 약관**을 발행해야 합니다. 관리자 API는 이미 활성화된 관리자 계정이 필요합니다. 현행 약관이 없으면 가입은 `503 TERMS_NOT_CONFIGURED`를 반환합니다.
 

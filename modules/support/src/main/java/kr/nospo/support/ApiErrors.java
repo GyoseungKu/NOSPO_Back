@@ -114,8 +114,7 @@ public class ApiErrors {
     ResponseEntity<?> unexpected(Exception ex, HttpServletRequest request) {
         if ((ex instanceof org.springframework.web.multipart.MultipartException
                         || ex instanceof HttpMediaTypeNotSupportedException)
-                && "POST".equals(request.getMethod())
-                && (request.getContextPath() + "/api/v1/admin/notices/images").equals(request.getRequestURI())) {
+                && imageUpload(request)) {
             return invalid(ex, request);
         }
         UUID requestId = UUID.randomUUID();
@@ -123,6 +122,12 @@ public class ApiErrors {
         return ResponseEntity.internalServerError()
                 .header("Cache-Control", "no-store")
                 .body(body("INTERNAL_ERROR", requestId, List.of()));
+    }
+
+    private static boolean imageUpload(HttpServletRequest request) {
+        String path = request.getRequestURI().substring(request.getContextPath().length());
+        return ("POST".equals(request.getMethod()) && "/api/v1/admin/notices/images".equals(path))
+                || ("PUT".equals(request.getMethod()) && path.matches("/api/v1/admin/books/[^/]+/cover"));
     }
 
     private static String positionPatchRoute(HttpServletRequest request) {

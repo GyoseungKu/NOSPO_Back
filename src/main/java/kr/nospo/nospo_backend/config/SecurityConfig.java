@@ -51,6 +51,8 @@ public class SecurityConfig {
             PATHS.matcher("/api/v1/admin/notices/{noticeId}")
     };
     private static final RequestMatcher ADMIN_TERMS = PATHS.matcher("/api/v1/admin/terms/versions/**");
+    private static final RequestMatcher ADMIN_BOOK_COVER = PATHS.matcher(HttpMethod.PUT,
+            kr.nospo.book.web.AdminBookCoverController.PATH);
     private static final RequestMatcher[] ADMIN_AI = {
             PATHS.matcher("/api/v1/admin/members/{memberId}/ai/**"),
             PATHS.matcher("/api/v1/admin/ai/credit-transactions/{transactionId}/refund")
@@ -153,7 +155,7 @@ public class SecurityConfig {
                     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                             FilterChain chain) throws ServletException, IOException {
                         String origin = request.getHeader("Origin");
-                        if (NOTICE_IMAGE_UPLOAD.matches(request) && origin != null
+                        if ((NOTICE_IMAGE_UPLOAD.matches(request) || ADMIN_BOOK_COVER.matches(request)) && origin != null
                                 && !allowedOrigins.contains(origin)) {
                             error(response, mapper, 403, "ORIGIN_NOT_ALLOWED");
                             return;
@@ -163,7 +165,7 @@ public class SecurityConfig {
                 }, CorsFilter.class)
                 .csrf(
                         c ->
-                                c.ignoringRequestMatchers(NOTICE_IMAGE_UPLOAD)
+                                c.ignoringRequestMatchers(NOTICE_IMAGE_UPLOAD, ADMIN_BOOK_COVER)
                                         .ignoringRequestMatchers(
                                         "/api/v1/ai/questions",
                                         "/api/v1/ai/graphs",
@@ -202,7 +204,7 @@ public class SecurityConfig {
                                                 "/v3/api-docs.yaml")
                                         .permitAll()
                                         .requestMatchers(PUBLIC_REQUESTS).permitAll()
-                                        .requestMatchers(request -> matches(ADMIN_NOTICES, request) || matches(ADMIN_AI, request) || ADMIN_TERMS.matches(request))
+                                        .requestMatchers(SecurityConfig::adminRequest)
                                         .access((authentication, context) -> new AuthorizationDecision(
                                                 authentication.get() instanceof JwtAuthenticationToken jwt
                                                         && jwt.isAuthenticated() && activeAdmin(members, jwt)))
@@ -230,7 +232,7 @@ public class SecurityConfig {
                                         .accessDeniedHandler(
                                                 (r, s, x) ->
                                                         error(s, mapper, 403,
-                                                                (matches(ADMIN_NOTICES, r) || matches(ADMIN_AI, r) || ADMIN_TERMS.matches(r))
+                                                                adminRequest(r)
                                                                         ? "FORBIDDEN" : "ACCESS_DENIED")))
                 .addFilterBefore(
                         new OncePerRequestFilter() {
@@ -293,6 +295,11 @@ public class SecurityConfig {
                         AuthorizationFilter.class)
                 .addFilterAfter(noticeAdminCsrf(mapper), AuthorizationFilter.class)
                 .build();
+    }
+
+    private static boolean adminRequest(HttpServletRequest request) {
+        return matches(ADMIN_NOTICES, request) || matches(ADMIN_AI, request)
+                || ADMIN_TERMS.matches(request) || ADMIN_BOOK_COVER.matches(request);
     }
 
     private static OncePerRequestFilter noticeAdminCsrf(ObjectMapper mapper) {

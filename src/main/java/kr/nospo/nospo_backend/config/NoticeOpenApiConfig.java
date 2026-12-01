@@ -212,7 +212,7 @@ class NoticeOpenApiConfig {
                 정적 JPEG(.jpg/.jpeg) 또는 PNG(.png)를 허용합니다. 파일 5 MiB, 요청 6 MiB,
                 가로·세로 각각 4096픽셀 및 전체 8,388,608픽셀 이하입니다. 확장자, 선언 MIME, 시그니처와
                 디코딩 결과를 검증하고, 위장 파일과 애니메이션, SVG, WebP를 거부합니다.
-                PNG로 재인코딩해 최대 16 MiB−1까지 Notice 전용 DB에 저장한 뒤 201을 반환합니다.
+                PNG로 재인코딩해 최대 16 MiB−1까지 저장한 뒤 201을 반환합니다. R2를 사용하는 환경에서는 이미지 본문을 암호화해 저장합니다.
                 imageId는 저장 완료 식별용입니다. URL, 조회·다운로드·삭제, 공지 연결, 본문 삽입과 편집 기능은 제공하지 않습니다.
                 """, true);
         csrf(operation);
@@ -228,7 +228,8 @@ class NoticeOpenApiConfig {
                 "INVALID_IMAGE", "지원하지 않는 유형, 확장자·MIME·내용 불일치 또는 손상된 이미지",
                 "INVALID_IMAGE_DIMENSIONS", "가로·세로 또는 전체 픽셀 한도 위반",
                 "ANIMATED_IMAGE_NOT_ALLOWED", "PNG 애니메이션 청크 발견");
-        errors(operation, "503", "SERVICE_UNAVAILABLE", "인스턴스의 동시 업로드 처리 슬롯 두 개가 모두 사용 중");
+        errors(operation, "503", "SERVICE_UNAVAILABLE", "인스턴스의 동시 업로드 처리 슬롯 두 개가 모두 사용 중",
+                "IMAGE_STORAGE_UNAVAILABLE", "비공개 이미지 저장소에 일시적으로 접근할 수 없음");
         commonErrors(operation, true, true);
     }
 

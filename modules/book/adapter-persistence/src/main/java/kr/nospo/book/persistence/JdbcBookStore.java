@@ -39,6 +39,14 @@ public class JdbcBookStore implements BookStore {
     }
 
     @Override
+    public boolean updateCover(UUID bookId, String coverUrl) {
+        return db.update("UPDATE book_edition SET cover_url=? WHERE book_id=?", coverUrl, id(bookId)) > 0
+                || Boolean.TRUE.equals(db.queryForObject(
+                        "SELECT COUNT(*) > 0 FROM book_edition WHERE book_id=? AND cover_url=?",
+                        Boolean.class, id(bookId), coverUrl));
+    }
+
+    @Override
     public List<Book> findAll(List<UUID> bookIds) {
         if (bookIds.isEmpty()) return List.of();
         return withAuthors(named.query("SELECT * FROM book_edition WHERE book_id IN (:ids)",

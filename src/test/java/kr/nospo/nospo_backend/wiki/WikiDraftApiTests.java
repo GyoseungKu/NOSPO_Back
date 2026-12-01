@@ -7,6 +7,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import kr.nospo.identity.application.KakaoLinkAccess;
+import kr.nospo.support.PrivateImageStorage;
 import kr.nospo.wiki.application.WikiBookAccess;
 import kr.nospo.wiki.application.WikiStore;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,7 +31,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(properties = {
-        "spring.flyway.target=17",
         "spring.datasource.url=jdbc:h2:mem:wiki_api;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
         "nospo.auth.email-confirm-url=https://app.example.test/auth/confirm",
         "nospo.auth.allowed-origins=https://app.example.test",
@@ -52,10 +52,15 @@ class WikiDraftApiTests {
     @Autowired WikiStore store;
     @MockitoBean WikiBookAccess books;
     @MockitoBean KakaoLinkAccess consent;
+    @MockitoBean PrivateImageStorage privateImages;
 
     @BeforeEach
     void fixtures() {
         var now = at(Instant.now());
+        db.update("""
+                INSERT INTO book_edition(book_id,book_type,title,source,source_item_id,total_units)
+                VALUES (?,'WEB_NOVEL','Wiki API fixture','WIKI_TEST',?,100)
+                """, id(book), id(book));
         db.update("""
                 INSERT INTO member(member_id,nickname,nickname_key,phone_number,created_at,updated_at)
                 VALUES (?,?,?,?,?,?)
@@ -149,6 +154,14 @@ class WikiDraftApiTests {
 
     @Test
     void zeroRewardApprovalPublishesOnceAndHidesFutureRelationsAndImages() throws Exception {
+        var objects = new java.util.HashMap<String, byte[]>();
+        when(privateImages.enabled()).thenReturn(true);
+        org.mockito.Mockito.doAnswer(call -> {
+            objects.put(call.getArgument(0), call.getArgument(1));
+            return null;
+        }).when(privateImages).put(org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any(byte[].class));
+        when(privateImages.get(org.mockito.ArgumentMatchers.anyString())).thenAnswer(call -> objects.get(call.getArgument(0)));
         String publicPath = "/api/v1/books/" + book + "/wiki";
         mvc.perform(get(publicPath).with(member(owner))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.exists").value(false));
@@ -181,6 +194,9 @@ class WikiDraftApiTests {
                         .header("If-Match", tag(organization)))
                 .andExpect(status().isCreated()).andReturn();
         String asset = data(upload).path("assetId").asString();
+        String key = db.queryForObject("SELECT r2_key FROM wiki_asset WHERE asset_id=? AND image_bytes IS NULL",
+                String.class, id(UUID.fromString(asset)));
+        assertThat(key).startsWith("private/wiki/").endsWith(".bin");
         String assetPath = "/api/v1/wiki/assets/" + asset;
         String entity = data(first).path("entityId").asString();
         var lateProfile = postJson(path + "/characters/" + entity + "/profiles", owner, tag(upload),

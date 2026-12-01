@@ -20,6 +20,8 @@ class ConsentHistoryTests extends RecoveryTests {
     private static final String NOTICE_ORIGIN = "http://localhost:3000";
     @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
     kr.nospo.notice.application.NoticeImageStore noticeImages;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    kr.nospo.support.PrivateImageStorage privateImages;
     @Autowired MemberConsents history;
     @Autowired ConsentStore consentStore;
     @Autowired Members members;
@@ -35,6 +37,23 @@ class ConsentHistoryTests extends RecoveryTests {
     }
     UUID optional() { return consents.stream().filter(c->!c.agreed()).findFirst().orElseThrow().termVersionId(); }
     String bearer(Account a) { return "Bearer "+a.signup().data().accessToken(); }
+
+    @Test void noticeImageUploadStoresPrivateObjectAndReturnsTheSameContract() throws Exception {
+        var admin = noticeImageAdmin();
+        org.mockito.Mockito.when(privateImages.enabled()).thenReturn(true);
+        var result = mvc.perform(multipart(NOTICE_IMAGES)
+                        .file(imagePart("test.png", "image/png", imageBytes("png", 2, 2)))
+                        .with(noticeImageCsrf(admin)).header("Authorization", bearer(admin)))
+                .andExpect(status().isCreated()).andReturn();
+        var data = mapper.readTree(result.getResponse().getContentAsByteArray()).path("data");
+        assertThat(data.size()).isOne();
+        UUID imageId = UUID.fromString(data.path("imageId").asString());
+        String key = jdbc.queryForObject("SELECT r2_key FROM notice_image WHERE image_id=? AND png_data IS NULL",
+                String.class, id(imageId));
+        assertThat(key).startsWith("private/notices/").endsWith(".bin");
+        org.mockito.Mockito.verify(privateImages).put(org.mockito.ArgumentMatchers.eq(key),
+                org.mockito.ArgumentMatchers.any(byte[].class));
+    }
 
     @Test void noticeImageUploadStoresIndependentSanitizedImages() throws Exception {
         var admin = noticeImageAdmin();

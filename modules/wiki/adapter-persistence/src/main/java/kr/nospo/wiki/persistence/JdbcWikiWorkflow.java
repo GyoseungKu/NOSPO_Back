@@ -7,6 +7,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import kr.nospo.support.ApiException;
+import kr.nospo.support.PrivateImages;
 import kr.nospo.wiki.application.WikiStore.*;
 import kr.nospo.wiki.application.WikiWorkflowStore;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -32,8 +33,12 @@ class JdbcWikiWorkflow implements WikiWorkflowStore {
             r.getObject("reward_amount", Integer.class), r.getString("reward_reason"),
             uuid(r.getBytes("reward_transaction_id")), r.getObject("published_version", Integer.class));
     private final JdbcTemplate db;
+    private final PrivateImages images;
 
-    JdbcWikiWorkflow(JdbcTemplate db) { this.db = db; }
+    JdbcWikiWorkflow(JdbcTemplate db, PrivateImages images) {
+        this.db = db;
+        this.images = images;
+    }
 
     public Optional<ReviewOwner> reviewOwner(UUID submission) {
         return db.query("""
@@ -160,14 +165,21 @@ class JdbcWikiWorkflow implements WikiWorkflowStore {
     }
 
     public void insertAsset(Asset asset) {
-        db.update("INSERT INTO wiki_asset(asset_id,book_id,draft_id,width,height,image_bytes) VALUES (?,?,?,?,?,?)",
-                id(asset.id()), id(asset.bookId()), id(asset.draftId()), asset.width(), asset.height(), asset.bytes());
+        String key = images.upload("wiki", asset.bytes());
+        db.update("INSERT INTO wiki_asset(asset_id,book_id,draft_id,width,height,image_bytes,r2_key) VALUES (?,?,?,?,?,?,?)",
+                id(asset.id()), id(asset.bookId()), id(asset.draftId()), asset.width(), asset.height(),
+                key == null ? asset.bytes() : null, key);
     }
 
     public Optional<Asset> asset(UUID asset) {
-        return db.query("SELECT * FROM wiki_asset WHERE asset_id=?", (r, n) -> new Asset(uuid(r.getBytes("asset_id")),
-                uuid(r.getBytes("book_id")), uuid(r.getBytes("draft_id")), r.getInt("width"), r.getInt("height"),
-                r.getBytes("image_bytes")), id(asset)).stream().findFirst();
+        return db.query("SELECT * FROM wiki_asset WHERE asset_id=?", (r, n) -> new StoredAsset(
+                new Asset(uuid(r.getBytes("asset_id")), uuid(r.getBytes("book_id")), uuid(r.getBytes("draft_id")),
+                        r.getInt("width"), r.getInt("height"), r.getBytes("image_bytes")),
+                r.getString("r2_key")), id(asset)).stream().findFirst().map(stored -> {
+                    var value = stored.asset();
+                    return new Asset(value.id(), value.bookId(), value.draftId(), value.width(), value.height(),
+                            images.read(stored.key(), value.bytes()));
+                });
     }
 
     public Optional<AssetLocation> assetLocation(UUID asset) {
@@ -182,12 +194,18 @@ class JdbcWikiWorkflow implements WikiWorkflowStore {
     }
 
     public void removeAsset(UUID draft, UUID asset) {
+        db.update("""
+                INSERT INTO private_image_deletion(r2_key)
+                SELECT r2_key FROM wiki_asset WHERE asset_id=? AND draft_id=? AND r2_key IS NOT NULL
+                """, id(asset), id(draft));
         db.update("DELETE FROM wiki_asset WHERE asset_id=? AND draft_id=?", id(asset), id(draft));
     }
 
     public void publishAsset(UUID draft, UUID asset) {
         db.update("UPDATE wiki_asset SET draft_id=NULL WHERE asset_id=? AND draft_id=?", id(asset), id(draft));
     }
+
+    private record StoredAsset(Asset asset, String key) {}
 
     private static void page(StringBuilder sql, List<Object> args, String time, String key, DraftCursor cursor, int limit) {
         if (cursor != null) {

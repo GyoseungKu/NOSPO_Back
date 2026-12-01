@@ -25,6 +25,10 @@ public class JdbcWithdrawalMembers implements WithdrawalMembers {
                 "images",ArchiveRows.read(db,mapper,"SELECT * FROM member_profile_image WHERE member_id=?",id(member))));
     }
     public void retain(UUID member, Instant now, Instant deadline) {
+        db.update("""
+                INSERT INTO retained_profile_image(member_id,r2_key)
+                SELECT member_id,r2_key FROM member_profile_image WHERE member_id=? AND r2_key IS NOT NULL
+                """, id(member));
         db.update("DELETE FROM member_profile_image WHERE member_id=?",id(member));
         // Keep the unique nickname key reserved until the retained member row is purged.
         if(db.update("UPDATE member SET status='WITHDRAWN',nickname=NULL,phone_number=NULL,"
@@ -39,7 +43,10 @@ public class JdbcWithdrawalMembers implements WithdrawalMembers {
             db.update("UPDATE member SET nickname=?,nickname_key=?,phone_number=?,profile_image_key=?,status='ACTIVE',withdrawn_at=NULL,recoverable_until=NULL,updated_at=? WHERE member_id=?",
                     ArchivedRow.text(profile,"nickname"),ArchivedRow.text(profile,"nickname_key"),ArchivedRow.text(profile,"phone_number"),ArchivedRow.text(profile,"profile_image_key"),at(now),id(member));
             for(var image:ArchivedRow.part(mapper,root,"images"))
-                db.update("INSERT INTO member_profile_image(member_id,png_data,updated_at) VALUES (?,?,?)",id(member),ArchivedRow.binary(image,"png_data"),ArchivedRow.time(image,"updated_at"));
+                db.update("INSERT INTO member_profile_image(member_id,png_data,updated_at,r2_key) VALUES (?,?,?,?)",
+                        id(member), ArchivedRow.binary(image,"png_data"), ArchivedRow.time(image,"updated_at"),
+                        ArchivedRow.text(image,"r2_key"));
+            db.update("DELETE FROM retained_profile_image WHERE member_id=?", id(member));
         } catch(org.springframework.dao.DuplicateKeyException ex) {throw new ApiException(409,"RECOVERY_PROFILE_CONFLICT");}
     }
 }

@@ -9,23 +9,32 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.util.List;
 import java.util.UUID;
+import javax.imageio.ImageIO;
+import kr.nospo.book.application.BookCoverStorage;
 import kr.nospo.book.application.BookSearchProvider;
 import kr.nospo.book.application.EditionMetadata;
 import kr.nospo.book.application.WebNovelImport;
 import kr.nospo.book.contract.SearchType;
+import kr.nospo.support.ApiException;
+import kr.nospo.support.PrivateImageStorage;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.http.HttpMethod;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.*;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.RequestBuilder;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import tools.jackson.databind.JsonNode;
@@ -44,12 +53,94 @@ class BookApiTests {
     @Autowired WebNovelImport importer;
     @Autowired kr.nospo.book.contract.BookCatalog catalog;
     @MockitoBean BookSearchProvider provider;
+    @MockitoBean BookCoverStorage coverStorage;
+    @MockitoBean PrivateImageStorage privateImages;
 
     @BeforeEach
     void providerName() {
         when(provider.source()).thenReturn("TEST_PROVIDER");
         when(provider.search(anyString(), any(), nullable(String.class), anyInt()))
                 .thenReturn(new BookSearchProvider.Results(List.of(), null));
+    }
+
+    @Test
+    void onlyAdminsReplaceCoversAndFailedR2WritesPreserveAllBookResponses() throws Exception {
+        String key = UUID.randomUUID().toString();
+        UUID book = importer.importEdition(new WebNovelImport.Novel(null, metadata(key, "Cover fixture", null), List.of()));
+        String endpoint = "/api/v1/admin/books/" + book + "/cover";
+        var normal = member();
+        var admin = member();
+        db.update("UPDATE member SET role='ADMIN' WHERE member_id=?", id(admin.id()));
+        var part = new MockMultipartFile("image", "cover.jpg", "image/jpeg", jpeg());
+
+        error(multipart(HttpMethod.PUT, endpoint).file(part), 401, "INVALID_CREDENTIALS");
+        error(multipart(HttpMethod.PUT, endpoint).file(part).header("Authorization", normal.bearer()), 403, "FORBIDDEN");
+        error(multipart(HttpMethod.PUT, endpoint).file(part).file(part).header("Authorization", admin.bearer()),
+                400, "INVALID_REQUEST");
+        error(multipart(HttpMethod.PUT, endpoint)
+                .file(new MockMultipartFile("image", "bad.jpg", "image/jpeg", new byte[] {1, 2, 3}))
+                .header("Authorization", admin.bearer()), 422, "INVALID_IMAGE");
+        error(multipart(HttpMethod.PUT, "/api/v1/admin/books/" + UUID.randomUUID() + "/cover")
+                .file(part).header("Authorization", admin.bearer()), 404, "RESOURCE_NOT_FOUND");
+        verifyNoInteractions(coverStorage);
+
+        String url = "https://cdn.example.test/book-covers/" + book + "/fixture.png";
+        when(coverStorage.upload(eq(book), any(byte[].class))).thenAnswer(call -> {
+            assertThat((byte[]) call.getArgument(1)).startsWith((byte) 0x89, (byte) 'P', (byte) 'N', (byte) 'G');
+            return url;
+        });
+        mvc.perform(multipart(HttpMethod.PUT, endpoint).file(part).header("Authorization", admin.bearer()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.coverUrl").value(url));
+        mvc.perform(post("/api/v1/me/shelf").header("Authorization", normal.bearer()).contentType("application/json")
+                .content("{\"bookId\":\"" + book + "\",\"position\":{\"unit\":\"EPISODE\",\"value\":0}}"))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.data.book.coverUrl").value(url));
+        mvc.perform(get("/api/v1/me/shelf").header("Authorization", normal.bearer()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].book.coverUrl").value(url));
+        mvc.perform(get("/api/v1/me/shelf/" + book).header("Authorization", normal.bearer()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.book.coverUrl").value(url));
+        mvc.perform(get("/api/v1/me/reading/current").header("Authorization", normal.bearer()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.item.book.coverUrl").value(url));
+
+        when(coverStorage.upload(eq(book), any(byte[].class)))
+                .thenThrow(new ApiException(503, "COVER_STORAGE_UNAVAILABLE"));
+        error(multipart(HttpMethod.PUT, endpoint).file(part).header("Authorization", admin.bearer()),
+                503, "COVER_STORAGE_UNAVAILABLE");
+        mvc.perform(get(BOOKS + "/" + book)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.coverUrl").value(url));
+    }
+
+    @Test
+    void privateProfileWritesStoreOnlyTheKeyAndRemainAuthenticated() throws Exception {
+        var member = member();
+        var other = member();
+        var endpoint = "/api/v1/me/profile-image";
+        when(privateImages.enabled()).thenReturn(true);
+        var objects = new java.util.HashMap<String, byte[]>();
+        doAnswer(call -> {
+            objects.put(call.getArgument(0), call.getArgument(1));
+            return null;
+        }).when(privateImages).put(anyString(), any(byte[].class));
+        when(privateImages.get(anyString())).thenAnswer(call -> objects.get(call.getArgument(0)));
+
+        mvc.perform(multipart(HttpMethod.PUT, endpoint)
+                        .file(new MockMultipartFile("file", "profile.jpg", "image/jpeg", jpeg()))
+                        .header("Authorization", member.bearer()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.profileImageUrl").value(endpoint));
+        String key = db.queryForObject("SELECT r2_key FROM member_profile_image WHERE member_id=? AND png_data IS NULL",
+                String.class, id(member.id()));
+        assertThat(key).startsWith("private/profiles/").endsWith(".bin");
+        mvc.perform(get(endpoint).header("Authorization", member.bearer()))
+                .andExpect(status().isOk()).andExpect(content().bytes(objects.get(key)));
+        mvc.perform(get(endpoint).header("Authorization", other.bearer())).andExpect(status().isNotFound());
+        mvc.perform(delete(endpoint).header("Authorization", member.bearer())).andExpect(status().isNoContent());
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM private_image_deletion WHERE r2_key=?",
+                Integer.class, key)).isOne();
+    }
+
+    private static byte[] jpeg() throws Exception {
+        var bytes = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB), "jpeg", bytes);
+        return bytes.toByteArray();
     }
 
     @Test
@@ -315,7 +406,7 @@ class BookApiTests {
         return json.readTree(response.andReturn().getResponse().getContentAsByteArray()).path("data");
     }
 
-    private void error(MockHttpServletRequestBuilder request, int statusCode, String code) throws Exception {
+    private void error(RequestBuilder request, int statusCode, String code) throws Exception {
         mvc.perform(request).andExpect(status().is(statusCode)).andExpect(jsonPath("$.error.code").value(code))
                 .andExpect(jsonPath("$.meta.requestId").isString());
     }
