@@ -150,6 +150,37 @@
 
 **개선과 검증** · 로그인과 가입이 급증할 때도 약관·서재 조회를 일정하게 보내 API별 성공 RPS, 오류율, p50·p95·p99를 수집합니다. 같은 시간축에 Tomcat busy/current/max, Hikari active/pending/acquire timeout과 연결 보유 시간, CPU·GC·메모리, DB 행 잠금, 메일 큐 나이와 스케줄 지연을 기록합니다. Actuator 의존성은 있으므로 운영에서 수집할 수 있는 지표와 접근 권한을 먼저 확인합니다. 요청은 많아지는데 성공 RPS가 정체되어 있으면 어떤 자원이 먼저 포화되는지 확인하고 해당 경로만 제한·격리합니다. 변경 전후 동일한 도착률과 계정 분포를 사용하고, 부하를 제거한 뒤 대기열과 API 지연이 평소 수준으로 돌아오는 시간도 비교합니다.
 
+## AI 상용 운영 추가 점검
+
+2026-12-01 기준 `main`의 `3d8662c`에서 사용자 증가, 외부 모델 장애, 재배포, 차감과 답변 품질을 검토했습니다. 아래 우선순위는 코드에서 확인한 동작과 운영에 필요한 검증을 근거로 합니다.
+
+### 동시 연결·생성·공급자 한도
+
+| 제한 | 현재 값과 의미 |
+| --- | --- |
+| 브라우저 SSE 연결 | **서버 인스턴스당 최대 64개**. 대기 중인 작업의 구독과 재연결도 슬롯을 사용합니다. 상한 도달 시 SSE 연결 요청이 `429`를 받으며, 접수된 작업은 독립적으로 계속 처리됩니다. [SSE 구현](../modules/ai/adapter-web/src/main/java/kr/nospo/ai/web/AiQuestionStreams.java) |
+| 질문 실행 | **서버 인스턴스당 최대 2개**. 접수 API는 `202`를 돌려주고 작업을 DB에 저장합니다. 접수 후 180초가 작업 기한이므로 대기가 길수록 생성에 쓸 시간이 줄어듭니다. [질문 접수](../modules/ai/application/src/main/java/kr/nospo/ai/application/AiQuestions.java) · [질문 워커](../modules/ai/adapter-worker/src/main/java/kr/nospo/ai/worker/AiQuestionWorker.java) |
+| 관계도 실행 | 승인 Wiki의 인물·관계를 서버에서 가공하고, 예약 워커가 한 배치에서 최대 20건을 순차 처리합니다. 현재 구현은 OpenAI를 호출하지 않습니다. [관계도 생성](../modules/ai/application/src/main/java/kr/nospo/ai/application/AiGraphs.java) · [관계도 큐](../modules/ai/adapter-persistence/src/main/java/kr/nospo/ai/persistence/JdbcAiGraphStore.java) |
+| OpenAI 사용량 | 실제 프로젝트와 모델의 요청량·토큰량 한도를 확인해야 합니다. 같은 프로젝트의 키를 여러 개 만들어도 공용 한도는 그대로 적용됩니다. 실제 운영 프로젝트의 RPM·TPM 값은 이번 점검에서 확인하지 않았습니다. [OpenAI 한도](https://developers.openai.com/api/docs/guides/rate-limits) |
+
+예를 들어 질문 한 건이 워커 슬롯을 평균 10초 사용하면, 두 슬롯의 단순 계산상 상한은 서버 한 대당 분당 12건입니다. 스케줄러 간격·DB 처리·공급자 제한·긴 응답을 반영하면 실제 성공 처리량은 이보다 낮을 수 있습니다. 운영에서는 큐 대기 p95와 완료율을 함께 봐야 합니다.
+
+### 출시 전에 확인할 사항
+
+| 우선순위 | 확인한 문제 | 대응과 검증 기준 |
+| --- | --- | --- |
+| 높음 | **큐가 차도 계속 접수됩니다.** 동일 대화의 중복 실행은 제한하지만 새 대화를 포함한 회원 전체 대기 상한과 전역 큐 상한이 없습니다. 접수 후 오래 기다리면 생성 시작 전에도 만료될 수 있고, 그동안 토큰이 예약됩니다. | 회원별·전체 대기 상한과 최대 허용 큐 지연을 정하고, 용량이 부족하면 예약 전에 거절합니다. 접수율·큐 나이·실행 전 만료율을 확인합니다. [질문 접수](../modules/ai/application/src/main/java/kr/nospo/ai/application/AiQuestions.java) |
+| 높음 | **외부 장애와 사용량 한도를 한 오류로 처리합니다.** 어댑터는 비정상 HTTP 응답에서 상태·제한 헤더를 보존하지 않고 워커는 일반 생성 실패로 처리합니다. 앱 토큰 한 개 차감과 외부 모델의 실제 사용량·과금도 서로 다른 지표입니다. | 한도·잔액/인증·일시 장애를 구분하고, 일시 장애만 작업 기한과 제한 헤더를 지키며 재시도합니다. 답변 일부를 보낸 경우 중복 답변·외부 비용을 고려해 자동 재시도 여부를 별도로 정합니다. 모델별 입력·출력 토큰, 공급자 오류, 예산 알림과 중단 동작을 검증합니다. [OpenAI 어댑터](../modules/ai/adapter-integration/src/main/java/kr/nospo/ai/integration/OpenAiAnswerProvider.java) · [토큰 정산](../modules/credit/application/src/main/java/kr/nospo/credit/application/AiCreditService.java) · [OpenAI 응답 헤더](https://developers.openai.com/api/docs/guides/rate-limits) |
+| 높음 | **재배포로 실행 중인 질문이 끊기면 현재 워커는 그 질문을 이어받지 않습니다.** `RUNNING`은 다시 선점하지 않으며, 워커가 돌아오면 기한을 지난 작업을 실패로 정리합니다. 작업 종료 전 영구 장애가 나면 예약 해제도 지연됩니다. 중간에 저장된 답변은 일부 실패에서 재연결 시 보일 수 있습니다. | 재배포 시 새 작업 선점을 멈추고 진행 작업을 정리합니다. 재처리는 임대와 기존 워커의 늦은 쓰기를 막는 조건을 함께 설계합니다. 워커 강제 종료 전후 DB 결과·원장·예약을 대조하고, 프론트는 실패한 부분 답변을 완료로 표시하지 않습니다. [질문 워커](../modules/ai/adapter-worker/src/main/java/kr/nospo/ai/worker/AiQuestionWorker.java) · [선점·만료·델타 SQL](../modules/ai/adapter-persistence/src/main/java/kr/nospo/ai/persistence/JdbcAiQuestionStore.java) |
+| 높음 | **연결 수를 올리면 DB와 프록시 부담도 증가합니다.** 현재 SSE는 350ms 간격으로 상태를 확인하고 응답 조각마다 접근 범위를 다시 조회합니다. 생성 워커도 조각마다 회원 행을 잠그고 DB에 저장합니다. | 회원별 연결 상한과 중복 구독 제한을 적용합니다. DB 저장을 묶고 연결/이벤트당 조회 수를 측정합니다. SSE가 막히면 같은 `jobId`의 상태와 저장 결과로 전환해 새 질문이 중복 접수되지 않도록 합니다. 프록시 버퍼링·유휴 타임아웃·재연결을 실제 배포 환경에서 확인합니다. [SSE](../modules/ai/adapter-web/src/main/java/kr/nospo/ai/web/AiQuestionStreams.java) · [델타 저장](../modules/ai/application/src/main/java/kr/nospo/ai/application/AiQuestions.java) · [작업 조회](../modules/ai/adapter-web/src/main/java/kr/nospo/ai/web/AiQuestionController.java) |
+| 높음 | **권한·답변 품질·차감 기준을 사용자에게 설명할 수 있어야 합니다.** 진도가 낮아져 결과를 볼 수 없어도 작업은 차감될 수 있습니다. 승인 근거가 비어 있으면 모델을 호출하지 않고 안내문을 내지만 현재는 성공으로 처리해 1토큰을 차감합니다. 출처 검증은 승인 범위의 UUID를 골라내며 답변 내용이 출처에 의해 뒷받침되는지 검증하지 않습니다. | 실행·정산 시 진도와 서재 상태를 재확인합니다. 근거 없음·중도 실패·성공의 표시와 차감 정책을 결정합니다. 다른 회원의 결과, 권한 변경, 근거 부족, 허용 범위 밖 내용을 포함하는 답변을 회귀 테스트합니다. [질문 생성·정산·출처](../modules/ai/application/src/main/java/kr/nospo/ai/application/AiQuestions.java) |
+| 중간 | **큰 Wiki의 질문·관계도 요청이 차단될 수 있습니다.** 전체 공개 스냅샷이 60,000바이트를 넘으면 접수에서 `503`이 반환됩니다. 질문은 이전 대화 최대 10쌍도 함께 보내므로 스냅샷 자체의 바이트 상한으로 전체 OpenAI 토큰 비용을 제어하기 어렵습니다. | 현재 진도 안에서 질문에 필요한 근거·최근 대화만 선별하고, 전체 입력을 토큰 단위로 제한합니다. 큰 위키와 긴 대화에서 응답률·사용량·근거 정확도를 측정합니다. [질문·관계도 서비스](../modules/ai/application/src/main/java/kr/nospo/ai/application/AiQuestions.java) · [대화 이력 SQL](../modules/ai/adapter-persistence/src/main/java/kr/nospo/ai/persistence/JdbcAiQuestionStore.java) |
+| 상용 배포 전 확인 | **외부 전송 범위와 보존을 확인해야 합니다.** 질문·일부 대화 이력·승인 위키 문맥을 OpenAI로 전송하며 API 요청에는 `store=false`를 설정합니다. OpenAI의 악용 모니터링 데이터 보존은 이 요청 필드와 별도입니다. | 운영·개발 프로젝트 키를 분리하고, 전송 데이터·제공자 보존 설정·NOSPO 대화 삭제 정책을 확인합니다. 원문 질문·답변과 인증 키를 운영 로그에 남기지 않으며, 공급자 요청 ID와 집계 지표로 장애를 추적합니다. [요청 구성](../modules/ai/adapter-integration/src/main/java/kr/nospo/ai/integration/OpenAiAnswerProvider.java) · [OpenAI 데이터 보존](https://developers.openai.com/api/docs/guides/your-data) |
+
+초기에는 큐 포화 시 접수 제한, 실패 시 정산 복구, SSE 대체 조회를 먼저 마련합니다. 이후 스테이징에서 다계정 동시 질문, 큰 위키, 공급자 429·5xx, 워커 강제 종료를 각각 실행하고 접수→실행 대기·첫 답변 조각·최종 완료의 p95, Hikari 대기, 모델 사용량, 예약 잔류·중복 차감을 함께 관측합니다. 서버를 늘리기 전 여러 인스턴스가 같은 프로젝트 한도를 공유하도록 호출량을 조절합니다.
+
+이번 점검에서 `AiCreditsAndQuestionsTests` 6개와 `WikiBookAiIntegrationTests` 1개가 통과했습니다. H2와 모의 OpenAI 응답을 사용했습니다. 운영 공급자 한도와 실제 최대 처리량은 스테이징 검증 항목입니다.
+
 ## 현재 코드에서 확인한 보호 장치
 
 | 개념 | 현재 적용 및 점검 결과 |
