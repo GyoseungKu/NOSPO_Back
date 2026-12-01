@@ -1,6 +1,6 @@
 # NOSPO 백엔드 보안·동시성·성능 점검
 
-점검 기준은 `main`의 `d5d8fde`입니다. 회원·인증·약관·탈퇴, Book·서재, Wiki, AI 질문·관계도, 토큰 원장, 공지와 이미지의 주요 경로를 코드·스키마·자동 테스트로 확인했습니다. 실행 결과와 배포 환경에서 확인할 항목은 [테스트 결과](#테스트-결과)에 기록했습니다.
+최초 점검은 `main`의 `d5d8fde`를 기준으로 회원·인증·약관·탈퇴, Book·서재, Wiki, AI 질문·관계도, 토큰 원장, 공지와 이미지를 검토했습니다. 2026-11-30 후속 점검은 `969fa81`의 인증·메일·자원 점유 경로를 Festa_2026과 Likelion_SYU_SSO의 변경 이력 및 로컬 진단 결과와 대조했습니다. 프로젝트별 측정 환경과 NOSPO의 검증 범위는 [테스트 결과](#테스트-결과)에 기록했습니다.
 
 ## 발견 사항과 우선순위
 
@@ -15,6 +15,10 @@
 | P1 | 조회 비용 | 관계도 목록과 Wiki 공개 조회에서 본문·스냅샷을 반복 로드 | 중간 · 코드 확인, 부하 측정 필요 |
 | P2 | 작업 지연 | 기본 스케줄러 한 스레드에서 관계도·메일 작업이 다른 예약 작업을 지연시킬 수 있음 | 중간 · 코드 확인, 부하 측정 필요 |
 | P3 | 저장 비용·보존 | Wiki 재시도 응답의 24시간 만료가 주기적 물리 삭제로 이어지지 않음 | 중간 · 코드 확인 |
+| P4 | 인증·CPU·메모리 | Argon2id가 DB 잠금 밖에서 실행돼도 로그인·가입 급증 시 CPU·메모리와 요청 스레드를 점유 | 높음 · 코드 확인, 부하 측정 필요 |
+| P5 | DB 연결·동시성 | 동일 회원 행이나 공유 IP의 요청 제한 행에 대기가 몰리면 다른 API도 연결 획득을 기다릴 수 있음 | 높음 · SSO에서 일부 재현, NOSPO 부하 측정 필요 |
+| P6 | 이메일 지연 | 발송은 DB 트랜잭션 밖에서 진행되며, 순차 처리 중 느린 SMTP나 쿼터 초과가 메일 큐를 지연시킬 수 있음 | 높음 · 코드 확인, 큐 지연 측정 필요 |
+| P7 | 전체 API 지연 | Tomcat 요청·예약 작업·DB 연결의 포화가 겹칠 때 인증 외 API의 꼬리 지연이 커질 수 있음 | 높음 · 병목 분리 측정 필요 |
 
 여기서 **코드 확인**은 관련 경로와 방어 장치를 직접 확인했다는 뜻입니다. 아래의 수정 후 검증 기준은 회귀 테스트 설계이며, 실행한 자동 테스트의 결과는 하단 표를 기준으로 읽으면 됩니다.
 
@@ -114,6 +118,38 @@
 
 **수정 후 검증** · 24시간 이내의 동일 요청은 같은 결과를 돌려주고, 동일 키에 다른 요청은 충돌을 반환해야 합니다. 정리 배치와 승인·제출 재시도가 동시에 실행되어도 버전과 보상이 중복되지 않아야 합니다. 정리 전후 행 수, 만료 적체, DB 잠금 대기를 비교합니다.
 
+### P4. 비밀번호 해싱 비용과 트랜잭션 경계
+
+**이전 프로젝트에서 확인한 내용** · Likelion_SYU_SSO의 로컬 진단에서 BCrypt cost 10은 워밍업 5회 후 20회 측정 기준 p50 약 69ms, p95 약 75ms였습니다. 이후 `08b9387`에서 짧게 자격 증명을 읽고 트랜잭션 밖에서 BCrypt를 검증한 뒤, 쓰기 트랜잭션에서 잠금을 잡아 회원 상태와 검증한 해시가 그대로인지 재확인하도록 바꿨습니다. 로컬 BCrypt 측정값은 NOSPO의 Argon2id 처리 시간과 별개입니다. [SSO 진단 결과](https://github.com/GyoseungKu/Likelion_SYU_SSO/blob/6a55811/audit/performance-2026-09-22/README.md) · [SSO 로그인 변경](https://github.com/GyoseungKu/Likelion_SYU_SSO/commit/08b9387)
+
+**NOSPO 현재 상태** · `Argon2PasswordEncoder` 설정은 솔트 16바이트, 출력 32바이트, 병렬도 1, 메모리 19,456 KiB, 반복 2회입니다. 로그인은 해시 조회 후 트랜잭션 밖에서 검증하며, 존재하지 않는 계정에도 더미 해시를 검사합니다. 검증 뒤 활성 회원과 자격 증명을 잠그고 해시가 그대로일 때 세션을 발급합니다. 가입·비밀번호 재설정·이메일 로그인 추가도 비밀번호 해시를 쓰기 트랜잭션 전에 계산합니다. 이 경계는 해싱 시간만큼 DB 연결이나 잠금을 보유하는 문제를 줄입니다. 동시 검증이 급증하면 Argon2id 전용 메모리와 CPU 사용량은 늘고, 동기 HTTP 처리는 결과가 나올 때까지 요청 스레드를 사용합니다. [해싱 설정](../modules/identity/adapter-integration/src/main/java/kr/nospo/identity/integration/JwtIdentityCrypto.java) · [로그인 서비스](../modules/identity/application/src/main/java/kr/nospo/identity/application/AuthService.java) · [잠금 SQL](../modules/identity/adapter-persistence/src/main/java/kr/nospo/identity/persistence/JdbcAccountStore.java) · [가입](../modules/account-lifecycle/application/src/main/java/kr/nospo/lifecycle/application/SignupService.java) · [재설정](../modules/identity/application/src/main/java/kr/nospo/identity/application/PasswordResetService.java) · [이메일 로그인 추가](../modules/identity/application/src/main/java/kr/nospo/identity/application/EmailLoginService.java)
+
+**개선과 검증** · 해시 강도와 더미 검증을 유지하면서 먼저 로그인·가입의 동시 해싱 수, 검증 p95, CPU·GC·프로세스 메모리, 다른 API의 p95를 같은 시간축에 기록합니다. 필요하면 DB 잠금 전에 요청 경로나 해싱 작업에 동시 실행 상한을 적용하고, 상한에 도달한 요청은 무한 대기 없이 반환하도록 설계합니다. 트랜잭션을 시작한 뒤 실행 슬롯을 기다리는 구조는 피합니다. 로그인과 비밀번호 변경·탈퇴를 동시에 실행해 오래된 해시로 세션을 만들 수 없는지 확인합니다.
+
+### P5. 급격한 사용자 증가와 Hikari 연결 풀 점유
+
+**이전 프로젝트에서 확인한 내용** · SSO의 로컬 H2 실험에서 Hikari 연결 4개 중 하나가 동일 계정의 행 잠금을 잡고, 나머지 3개가 그 행을 기다리면서 풀을 채웠습니다. 그동안 무관한 중복 확인도 약 526ms 후 연결을 얻지 못했습니다. 서로 다른 계정을 사용한 대조군에서는 다른 계정의 작업과 중복 확인이 완료됐습니다. 별도 실험에서는 `afterCompletion`의 `REQUIRES_NEW` 감사 저장이 외부 연결이 반환되기 전에 추가 연결을 요청해 저장이 누락됐습니다. SSO는 로그인 트랜잭션이 자원을 반환한 뒤 감사 저장을 실행하게 변경했고 인스턴스별 풀 20개, 획득 제한 1초, 포화 관측을 설정했습니다. Festa 소스는 풀 상한을 50개로 설정합니다. 이 값과 시험 수치는 각각의 환경을 설명합니다. [SSO 동일 계정 재현](https://github.com/GyoseungKu/Likelion_SYU_SSO/blob/6a55811/audit/performance-2026-09-22/festa-load-followup.md) · [SSO 연결 관리 변경](https://github.com/GyoseungKu/Likelion_SYU_SSO/blob/08b9387/audit/performance-2026-09-22/connection-management.md) · [Festa 설정](https://github.com/GyoseungKu/Festa_2026/blob/4712eefeafabc7cd384cdc88da64b9a29bc2a2c0/src/main/resources/application.properties)
+
+**NOSPO 현재 상태** · 저장소의 `application.properties`에는 Hikari 크기와 연결 획득 제한을 따로 지정하지 않습니다. 실제 값은 운영 환경에서 확인해야 합니다. 로그인은 IP와 이메일 기준의 DB 요청 제한을 순서대로 확인하고, 성공 시 짧은 쓰기 트랜잭션에서 회원·계정 행을 잠급니다. 같은 계정에 여러 요청이 들어오거나 프록시 뒤에서 다수 요청이 하나의 IP로 식별되면 같은 카운터 행 또는 회원 행을 기다릴 수 있습니다. `DatabaseGuard`는 카운터를 `REQUIRES_NEW`로 저장하지만 현재 로그인 경로에서는 세션 발급 트랜잭션 전에 호출합니다. 향후 바깥 트랜잭션에서 이를 부르는 호출자가 생기면 두 번째 연결이 필요한지 확인해야 합니다. [애플리케이션 설정](../src/main/resources/application.properties) · [로그인](../modules/identity/application/src/main/java/kr/nospo/identity/application/AuthService.java) · [DB 요청 제한](../modules/support/src/main/java/kr/nospo/support/DatabaseGuard.java)
+
+**개선과 검증** · 실제 `maximumPoolSize`, `minimumIdle`, `connectionTimeout`과 MySQL 총 연결 예산을 먼저 수집합니다. `인스턴스 수 × 인스턴스별 풀 상한`에 다른 앱과 운영용 연결을 합쳐 판단합니다. 연결 획득 대기와 SQL·행 잠금 대기는 서로 다른 구간이므로 별도로 측정합니다. 같은 계정·서로 다른 계정·공유 IP·서로 다른 IP를 나눠 시험하고, 로그인과 함께 약관·도서·서재 조회의 지연과 성공률을 확인합니다. 포화가 재현되면 오래 걸리는 트랜잭션과 중첩 연결을 먼저 줄이고, 풀 설정 변경 전후 성공 처리량과 DB 대기를 비교합니다.
+
+### P6. 이메일 큐 지연과 SMTP 장애의 격리
+
+**이전 프로젝트에서 확인한 내용** · SSO의 로컬 시험은 트랜잭션 안에서 SMTP 발송을 대기시키자 연결 4개가 모두 점유되고 무관한 조회도 연결 획득에 실패함을 보여줬습니다. Festa는 SSO를 호출하는 API 중 메일 발송 관련 두 POST의 응답 대기 기본값만 5초에서 15초로 분리했습니다. Festa의 가입 환영·탈퇴 메일은 별도 제한된 실행 풀을 사용하고, SMTP 계정 전환은 명시적인 발송 한도 응답에서만 시도합니다. SSO도 발송 계정 전환을 적용했고 가입 환영 메일을 일시 비활성화할 수 있게 했습니다. [SSO SMTP 지연 재현](https://github.com/GyoseungKu/Likelion_SYU_SSO/blob/6a55811/audit/performance-2026-09-22/README.md) · [Festa 타임아웃 변경](https://github.com/GyoseungKu/Festa_2026/commit/6a1d577) · [Festa 메일 실행 풀](https://github.com/GyoseungKu/Festa_2026/blob/4712eefeafabc7cd384cdc88da64b9a29bc2a2c0/src/main/java/org/syu_likelion/Festa_2026/auth/WelcomeEmailConfig.java) · [Festa 계정 전환](https://github.com/GyoseungKu/Festa_2026/commit/475168c) · [SSO 메일 정책](https://github.com/GyoseungKu/Likelion_SYU_SSO/commit/598e414) · [SSO 환영 메일 제어](https://github.com/GyoseungKu/Likelion_SYU_SSO/commit/97c4475)
+
+**NOSPO 현재 상태** · 발급 요청은 인증 데이터와 암호화된 메일 작업을 같은 트랜잭션에 저장하고 `202`로 접수 결과를 반환합니다. 워커는 짧은 트랜잭션으로 작업을 선점해 반환한 뒤 SMTP를 호출하고, 별도 트랜잭션에서 결과를 기록합니다. 따라서 SSO에서 관측한 SMTP 대기 중 DB 연결 보유와 경로가 다릅니다. NOSPO에서는 최대 20건을 한 번에 읽어 순차 처리하고, 현재 설정의 SMTP 연결·읽기·쓰기 제한은 각각 5초·10초·10초입니다. 각 제한은 메일 한 건의 전체 소요 시간과 별개입니다. SMTP가 느리면 다음 이메일과 같은 스케줄러의 예약 작업도 기다립니다. `202`는 접수, DB의 `ACCEPTED`는 SMTP 수락을 뜻합니다. 실제 받은편지함 도착에는 수신 서버 처리가 추가됩니다. [인증 발급](../modules/identity/application/src/main/java/kr/nospo/identity/application/EmailVerificationService.java) · [발송과 재시도](../modules/identity/application/src/main/java/kr/nospo/identity/application/EmailDeliveryService.java) · [선점과 상태 저장](../modules/identity/adapter-persistence/src/main/java/kr/nospo/identity/persistence/JdbcIdentityStore.java) · [SMTP 설정](../src/main/resources/application.properties)
+
+**개선과 검증** · P2의 전용 실행 풀로 SMTP를 격리하고, 아웃박스를 대기열로 유지한 상태에서 워커 슬롯이 있는 만큼만 선점합니다. 발송 동시성은 공급자 제한에 맞추고, 가장 오래된 대기 시간·접수부터 SMTP 수락까지의 p95·재시도·만료·영구 실패를 집계합니다. 임대 만료, 종료·재시작, 수락 직후 상태 반영 실패도 재현합니다. DB 상태 갱신은 현재 임대 토큰을 확인합니다. SMTP 수락과 DB 저장 사이에 프로세스가 종료되면 임대 만료 뒤 발송이 재시도되어 수신자에게 중복 메일이 갈 수 있습니다. 계정 전환을 검토할 때는 명시적 쿼터 오류와 성공 여부가 불명확한 타임아웃을 다르게 처리합니다. 스테이징에서 느린 SMTP와 일시·영구 실패를 주입해 접수 API와 다른 예약 작업의 지연, 인증 기한 안의 발송률을 확인합니다.
+
+### P7. Tomcat 요청 스레드와 전체 API 지연
+
+**이전 프로젝트에서 확인한 내용** · Festa는 Tomcat 요청 스레드 상한을 400으로, SSO는 500으로 설정했습니다. SSO 문서는 CPU·DB 여유가 있는 경우에 효과를 기대하고, DB 잠금이나 해싱이 병목이면 스레드 증가가 더 많은 대기와 메모리 사용으로 이어질 수 있다고 설명합니다. Festa는 관리자 모니터링에서 Hikari active·idle·pending·max를 함께 조회합니다. [Festa Tomcat 설정 변경](https://github.com/GyoseungKu/Festa_2026/commit/b0fb6a2) · [SSO 스레드 설정과 검증 기준](https://github.com/GyoseungKu/Likelion_SYU_SSO/blob/416a808c630456c33d5eb22a10c97da34d460b59/audit/performance-2026-09-22/tomcat-500.md) · [Festa Hikari 관측](https://github.com/GyoseungKu/Festa_2026/blob/4712eefeafabc7cd384cdc88da64b9a29bc2a2c0/src/main/java/org/syu_likelion/Festa_2026/monitoring/SystemMonitoringService.java)
+
+**NOSPO 현재 상태** · 로그인 해싱과 외부 도서 검색은 동기 요청 경로에 있습니다. 공용 풀에서 DB 연결을 기다리는 시간도 요청 처리를 지연시킬 수 있습니다. AI SSE 전송과 질문 생성 일부는 별도 가상 스레드를 사용하지만, 그 작업의 DB 조회는 같은 데이터소스를 사용합니다. SMTP는 HTTP 요청에서 분리돼 있고, 현재 기본 예약 스케줄러에서 다른 배치와 실행 지연을 공유합니다. Tomcat 요청 스레드, 스케줄러 스레드, Hikari 연결은 서로 다른 자원이며 각각 관측해야 합니다. [로그인](../modules/identity/application/src/main/java/kr/nospo/identity/application/AuthService.java) · [외부 도서 검색](../modules/book/adapter-integration/src/main/java/kr/nospo/book/integration/KakaoBookSearchProvider.java) · [AI 스트림](../modules/ai/adapter-web/src/main/java/kr/nospo/ai/web/AiQuestionStreams.java) · [AI 질문 워커](../modules/ai/adapter-worker/src/main/java/kr/nospo/ai/worker/AiQuestionWorker.java)
+
+**개선과 검증** · 로그인과 가입이 급증할 때도 약관·서재 조회를 일정하게 보내 API별 성공 RPS, 오류율, p50·p95·p99를 수집합니다. 같은 시간축에 Tomcat busy/current/max, Hikari active/pending/acquire timeout과 연결 보유 시간, CPU·GC·메모리, DB 행 잠금, 메일 큐 나이와 스케줄 지연을 기록합니다. Actuator 의존성은 있으므로 운영에서 수집할 수 있는 지표와 접근 권한을 먼저 확인합니다. 요청은 많아지는데 성공 RPS가 정체되어 있으면 어떤 자원이 먼저 포화되는지 확인하고 해당 경로만 제한·격리합니다. 변경 전후 동일한 도착률과 계정 분포를 사용하고, 부하를 제거한 뒤 대기열과 API 지연이 평소 수준으로 돌아오는 시간도 비교합니다.
+
 ## 현재 코드에서 확인한 보호 장치
 
 | 개념 | 현재 적용 및 점검 결과 |
@@ -130,7 +166,7 @@
 
 ## 테스트 결과
 
-### 이번에 실행한 테스트
+### 최초 점검에서 실행한 테스트
 
 `sh gradlew test -PskipMysql --console=plain`을 실행했습니다. Gradle XML 보고서 기준 **24개 테스트 클래스, 736개 통과, 실패 0, 오류 0, 건너뜀 0**입니다. `-PskipMysql`로 제외된 `MySql*Tests`는 이 집계에 포함되지 않습니다. 앞선 집중 점검의 234개는 아래 전체 테스트에 포함된 경로로, 별도로 합산하지 않습니다.
 
@@ -152,6 +188,16 @@ sh gradlew :test -PskipMysql --tests '*AiCreditsAndQuestionsTests' --tests '*She
   --tests '*WikiDraftApiTests' --tests '*WikiBookAiIntegrationTests' \
   --tests '*WithdrawalTests' --tests '*RecoveryTests' --console=plain
 ```
+
+### 후속 점검에서 대조한 결과와 NOSPO 부하 시나리오
+
+2026-11-30 후속 점검에서는 두 저장소의 기록과 NOSPO 코드를 대조했습니다. SSO의 연결 4개 포화와 BCrypt 시간은 H2·모의 SMTP를 이용한 로컬 진단이며, Festa의 100 VU 사례는 SSO 후속 보고서에 인용된 과거 관측입니다. NOSPO의 테스트 736개는 위 최초 기능 회귀 결과입니다. 이번 문서 보강에서는 테스트와 운영 부하 시험을 새로 실행하지 않았습니다. [SSO 진단 환경](https://github.com/GyoseungKu/Likelion_SYU_SSO/blob/6a55811/audit/performance-2026-09-22/README.md) · [Festa 100 VU 사례의 검증 범위](https://github.com/GyoseungKu/Likelion_SYU_SSO/blob/6a55811/audit/performance-2026-09-22/festa-load-followup.md)
+
+| 시나리오 | 비교 및 관측 항목 | 확인 기준 |
+| --- | --- | --- |
+| 로그인 급증 | 같은 계정과 다계정을 분리하고, 여러 IP와 프록시 뒤 공유 IP 조건을 비교. 해싱 시간, CPU, DB 연결 획득·보유 시간, 카운터와 회원 행 잠금 대기 수집 | 지연이 시작되는 자원을 식별하고, 비밀번호 변경·탈퇴와 동시에 이전 해시로 접근할 수 없는지 확인 |
+| 메일 지연·실패 | 모의 SMTP에 정상 지연·느린 응답·일시 실패·영구 실패를 주입. 요청 `202`, 큐 대기, SMTP 수락, 예약 작업의 시작 시간을 각각 기록 | SMTP가 느려도 접수 API와 무관한 기능이 유지되고, 만료·재시도·임대 회수 규칙이 동작하는지 확인 |
+| 전체 API 혼합 부하 | 도서·약관·서재 조회를 고정 비율로 보내면서 로그인·가입·AI 요청을 단계적으로 올리고 다시 줄임. Tomcat·Hikari·스케줄러 지표와 API별 꼬리 지연을 함께 기록 | 성공 RPS, 무관한 조회의 오류율과 p95·p99, 부하 제거 후 회복 시간의 변경 전후 차이 확인 |
 
 ### 별도 환경에서 확인할 항목
 
