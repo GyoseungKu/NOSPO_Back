@@ -124,15 +124,31 @@ export async function requestJson<T>(
 4. `GET /me/shelf/{bookId}/progress`의 `ETag`를 읽고, `PATCH`에 `If-Match`와 `{ "position": { "unit": "PAGE", "value": 30 } }`을 보냅니다.
 5. 성공 응답의 새 `ETag`, `addedUnits`, `recordId`를 반영하고 독서 기록과 홈 통계를 갱신합니다.
 
-웹소설은 `EPISODE`와 `GET /books/{bookId}/structure`를 사용합니다. 카카오 판본의 저자·표지·전체 분량은 비어 있을 수 있습니다. `progressPercent: null`이면 현재 위치를 표시합니다. 최초 등록 위치는 독서량에서 제외되며 이후에는 최고 진도를 넘긴 분량만 집계합니다. [Book 요청과 응답 예제](NOSPO_Book_Development.md)
+서재 진도 PATCH의 `If-Match`에는 직전 진도 GET에서 받은 값을 따옴표까지 그대로 보냅니다. 초안 작성 지점 PATCH에는 직전 초안 조회나 편집에서 받은 초안 `ETag`를 보냅니다. 두 요청이 실패하면 HTTP 상태, `error.details[].field` 및 `reason`, `meta.requestId`를 확인합니다. `412 VERSION_MISMATCH`이면 대상 API에서 최신 버전을 다시 조회합니다.
+
+웹소설은 `EPISODE`와 `GET /books/{bookId}/structure`를 사용합니다. 카카오 판본은 서재 등록 응답·목록·상세의 `book.coverUrl`에 일시 조회한 HTTPS 표지를 제공할 수 있습니다. 제공자 오류, 일치하는 ISBN이 없거나 한 응답의 새 조회 한도를 넘긴 경우에는 `null`이므로 기본 이미지를 표시합니다. 공용 도서 상세에는 영구 저장된 데이터만 반환합니다. `progressPercent: null`이면 현재 위치를 표시합니다. 최초 등록 위치는 독서량에서 제외되며 이후에는 최고 진도를 넘긴 분량만 집계합니다. [Book 요청과 응답 예제](NOSPO_Book_Development.md)
 
 ## Wiki 열람과 편집
 
 1. `GET /books/{bookId}/wiki`의 `exists`로 빈 위키와 열람 화면을 구분합니다. `positionValue`를 생략하면 현재 진도에서 공개되는 프로필·이미지·관계가 표시됩니다.
+   공개 인물 목록에서 아래 `sort` 값을 선택할 수 있습니다. 각 인물의 `affiliations`에는 조회 지점에서 유효한 `{ organizationId, name }`이 들어갑니다. `organizationId` 필터를 함께 사용할 수 있으며, 정렬·필터·조회 지점이 바뀌면 커서를 초기화합니다.
 2. 편집을 시작할 때 `GET /me/wiki/drafts?bookId=...`를 조회합니다. 초안 한 개는 이어 쓰고, 여러 개면 선택 화면을 엽니다. 새 수정 초안은 `POST /wiki/drafts`에 `mode: "UPDATE"`, `wikiId`, `baseWikiVersion`, `position`을 보냅니다. 첫 Wiki 초안에는 `mode: "CREATE"`를 씁니다.
 3. 인물·단체·프로필·세부 항목·관계는 최근 초안 `ETag`를 이어 사용합니다. 소속 관계는 현재 초안의 인물·단체 ID에서 선택합니다.
 4. 이미지의 `assetId`를 프로필 `imageAssetId`에 넣습니다. `POST /wiki/drafts/{draftId}/assets`가 반환한 새 `ETag`로 프로필을 저장합니다. 프로필 저장에 실패하면 해당 자산을 재사용하거나 미참조 상태에서 삭제합니다.
 5. 미저장 변경을 폐기할 때는 화면의 로컬 상태를 비웁니다. 저장된 서버 초안 삭제는 별도 동작입니다. 일부 요청만 성공했다면 성공한 항목과 다시 저장할 항목을 표시합니다.
+
+| 정렬 항목 | `sort` 값 |
+| --- | --- |
+| 기존 ID 순 | `ID` (기본값) |
+| 이름 | `NAME` 오름차순, `NAME_DESC` 내림차순 |
+| 소속 이름 | `AFFILIATION` 가나다순, `AFFILIATION_DESC` 역순 |
+| 나이 | `AGE` 어린 순, `AGE_DESC` 나이 많은 순 |
+| 중요도 | `IMPORTANCE` 높은 순, `IMPORTANCE_ASC` 낮은 순 |
+| 최초 등장 | `FIRST_APPEARANCE` 이른 순, `FIRST_APPEARANCE_DESC` 늦은 순 |
+
+인물 초안 프로필에 `age`(해당 공개 지점 기준 만 나이, 0 이상의 정수)와 `importance`(작성자 평가 1~5, 5가 가장 높음)를 선택 입력할 수 있습니다. 둘 다 기존 프로필과 동일하게 검수·승인을 거쳐 공개되며, 값이 없으면 `null`입니다. 누락된 값은 정렬 방향과 관계없이 마지막에 두고, 동률은 ID 순으로 정렬합니다. 프로필 전체 수정(`PUT`)에서 기존 값을 유지하려면 요청 본문에 포함합니다. 단체에는 나이·중요도 필드를 보내지 않습니다. 최초 등장은 응답의 `firstRevealAt`으로 확인할 수 있습니다.
+
+소속명 정렬에서 복수 소속은 조회 지점에 유효한 소속 중 가나다순 첫 소속명을 양방향의 정렬 기준으로 사용합니다. 소속이 없는 인물은 마지막입니다. 특정 단체 소속만 보여주려면 `organizationId`로 필터링하고 원하는 `sort`를 함께 보냅니다.
 
 ### 제출과 검수
 

@@ -91,6 +91,11 @@ class WikiDraftApiTests {
                         .contentType("application/json").content(input)).andExpect(status().isPreconditionFailed());
 
         String fresh = added.getResponse().getHeader("ETag");
+        mvc.perform(patch(path).with(member(owner)).header("If-Match", tag).contentType("application/json")
+                        .content(json.writeValueAsString(Map.of("position", position(30)))))
+                .andExpect(status().isPreconditionFailed())
+                .andExpect(jsonPath("$.error.details[0].field").value("If-Match"))
+                .andExpect(jsonPath("$.error.details[0].reason").value("VERSION_MISMATCH"));
         mvc.perform(patch(path).with(member(owner)).header("If-Match", fresh).contentType("application/json")
                         .content(json.writeValueAsString(Map.of("position", position(19)))))
                 .andExpect(status().is(422)).andExpect(jsonPath("$.error.code").value("DRAFT_POSITION_CONFLICT"))
@@ -149,8 +154,21 @@ class WikiDraftApiTests {
                 .andExpect(jsonPath("$.data.exists").value(false));
         var draft = postJson(DRAFTS, owner, null, Map.of("bookId", book, "mode", "CREATE", "position", position(35)));
         String path = DRAFTS + "/" + data(draft).path("draftId").asString();
+        for (var bad : List.of(Map.of("age", -1), Map.of("age", 2.5), Map.of("importance", 0), Map.of("importance", 6))) {
+            var invalid = new java.util.HashMap<>(profile(10, "검증 대상"));
+            invalid.putAll(bad);
+            mvc.perform(post(path + "/characters").with(member(owner)).header("If-Match", tag(draft))
+                            .contentType("application/json").content(json.writeValueAsString(
+                                    Map.of("firstRevealAt", position(10), "profile", invalid))))
+                    .andExpect(status().is(422)).andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"))
+                    .andExpect(jsonPath("$.error.details[0].field").value(bad.keySet().iterator().next()));
+        }
         var first = postJson(path + "/characters", owner, tag(draft),
-                Map.of("firstRevealAt", position(10), "profile", profile(10, "하린")));
+                Map.of("firstRevealAt", position(10), "profile", ranked(10, "하린", 20, 5)));
+        mvc.perform(post(path + "/organizations").with(member(owner)).header("If-Match", tag(first))
+                        .contentType("application/json").content(json.writeValueAsString(
+                                Map.of("firstRevealAt", position(10), "profile", ranked(10, "단체", 20, 3)))))
+                .andExpect(status().is(422)).andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
         var organization = postJson(path + "/organizations", owner, tag(first),
                 Map.of("firstRevealAt", position(10), "profile", profile(10, "도서관")));
         byte[] png;
@@ -166,19 +184,34 @@ class WikiDraftApiTests {
         String assetPath = "/api/v1/wiki/assets/" + asset;
         String entity = data(first).path("entityId").asString();
         var lateProfile = postJson(path + "/characters/" + entity + "/profiles", owner, tag(upload),
-                Map.of("name", "하린 관장", "description", "추가 정보", "revealAt", position(30), "imageAssetId", asset));
-        var relation = postJson(path + "/relations", owner, tag(lateProfile),
+                Map.of("name", "하린 관장", "description", "추가 정보", "revealAt", position(30), "imageAssetId", asset,
+                        "age", 40, "importance", 1));
+        var earlierName = postJson(path + "/characters", owner, tag(lateProfile),
+                Map.of("firstRevealAt", position(11), "profile", ranked(11, "가람", 30, 2)));
+        var laterCharacter = postJson(path + "/characters", owner, tag(earlierName),
+                Map.of("firstRevealAt", position(25), "profile", profile(25, "나린")));
+        String organizationId = data(organization).path("entityId").asString();
+        var relation = postJson(path + "/relations", owner, tag(laterCharacter),
                 Map.of("from", Map.of("type", "CHARACTER", "id", entity), "to",
                         Map.of("type", "ORGANIZATION", "id", data(organization).path("entityId").asString()),
                         "type", "AFFILIATION", "description", "가입", "revealAt", position(15),
                         "sourcePosition", position(15), "events", List.of(Map.of("kind", "END",
                                 "description", "탈퇴", "revealAt", position(32), "sourcePosition", position(32)))));
+        var laterOrganization = postJson(path + "/organizations", owner, tag(relation),
+                Map.of("firstRevealAt", position(22), "profile", profile(22, "왕국")));
+        String kingdomId = data(laterOrganization).path("entityId").asString();
+        String garamId = data(earlierName).path("entityId").asString();
+        var secondAffiliation = postJson(path + "/relations", owner, tag(laterOrganization),
+                affiliation(entity, kingdomId, 22, 32));
+        var thirdAffiliation = postJson(path + "/relations", owner, tag(secondAffiliation),
+                affiliation(garamId, kingdomId, 22, 32));
         mvc.perform(get(assetPath).with(member(UUID.randomUUID()))).andExpect(status().isNotFound());
         mvc.perform(get(assetPath).with(member(owner))).andExpect(status().isOk());
         UUID submitKey = UUID.randomUUID();
-        var submission = submit(path, tag(relation), submitKey);
-        assertThat(data(submit(path, tag(relation), submitKey)).path("submissionId")).isEqualTo(data(submission).path("submissionId"));
-        mvc.perform(delete(path).with(member(owner)).header("If-Match", tag(relation)))
+        var submission = submit(path, tag(thirdAffiliation), submitKey);
+        assertThat(data(submit(path, tag(thirdAffiliation), submitKey)).path("submissionId"))
+                .isEqualTo(data(submission).path("submissionId"));
+        mvc.perform(delete(path).with(member(owner)).header("If-Match", tag(thirdAffiliation)))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.error.code").value("DRAFT_NOT_EDITABLE"));
         String reviewId = data(submission).path("submissionId").asString();
         String review = "/api/v1/admin/wiki/submissions/" + reviewId;
@@ -197,6 +230,62 @@ class WikiDraftApiTests {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].type").value("AFFILIATION"));
         mvc.perform(get(publicPath + "/relations").with(member(owner)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.items").isEmpty());
+        String characters = publicPath + "/characters";
+        var firstPage = mvc.perform(get(characters).with(member(owner)).param("positionValue", "20")
+                        .param("sort", "NAME").param("limit", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].name").value("가람"))
+                .andExpect(jsonPath("$.data.items[0].affiliations").isEmpty()).andReturn();
+        String cursor = data(firstPage).path("nextCursor").asString();
+        mvc.perform(get(characters).with(member(owner)).param("positionValue", "20")
+                        .param("sort", "NAME").param("limit", "1").param("cursor", cursor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].name").value("하린"))
+                .andExpect(jsonPath("$.data.items[0].affiliations[0].organizationId").value(organizationId))
+                .andExpect(jsonPath("$.data.items[0].affiliations[0].name").value("도서관"))
+                .andExpect(jsonPath("$.data.hasNext").value(false));
+        mvc.perform(get(characters).with(member(owner)).param("positionValue", "20").param("cursor", cursor))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error.code").value("INVALID_CURSOR"));
+        mvc.perform(get(characters).with(member(owner)).param("positionValue", "14").param("organizationId", organizationId))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items").isEmpty());
+        mvc.perform(get(characters).with(member(owner)).param("positionValue", "20").param("organizationId", organizationId))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].entityId").value(entity));
+        mvc.perform(get(characters).with(member(owner)).param("positionValue", "33").param("organizationId", organizationId))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items").isEmpty());
+        var affiliationPage = mvc.perform(get(characters).with(member(owner)).param("positionValue", "30")
+                        .param("sort", "AFFILIATION").param("limit", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].entityId").value(entity))
+                .andExpect(jsonPath("$.data.items[0].affiliations.length()").value(2)).andReturn();
+        mvc.perform(get(characters).with(member(owner)).param("positionValue", "30").param("sort", "AFFILIATION")
+                        .param("cursor", data(affiliationPage).path("nextCursor").asString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].entityId").value(garamId))
+                .andExpect(jsonPath("$.data.items[1].affiliations").isEmpty());
+        mvc.perform(get(characters).with(member(owner)).param("positionValue", "30").param("sort", "AFFILIATION_DESC"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].entityId").value(garamId))
+                .andExpect(jsonPath("$.data.items[1].entityId").value(entity))
+                .andExpect(jsonPath("$.data.items[2].affiliations").isEmpty());
+        mvc.perform(get(characters).with(member(owner)).param("positionValue", "20").param("sort", "AFFILIATION_DESC"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].entityId").value(entity))
+                .andExpect(jsonPath("$.data.items[1].affiliations").isEmpty());
+        var agePage = mvc.perform(get(characters).with(member(owner)).param("positionValue", "20")
+                        .param("sort", "AGE").param("limit", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].name").value("하린"))
+                .andExpect(jsonPath("$.data.items[0].age").value(20))
+                .andExpect(jsonPath("$.data.items[0].importance").value(5)).andReturn();
+        mvc.perform(get(characters).with(member(owner)).param("positionValue", "20").param("sort", "AGE")
+                        .param("cursor", data(agePage).path("nextCursor").asString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].name").value("가람"));
+        mvc.perform(get(characters).with(member(owner)).param("positionValue", "20").param("sort", "IMPORTANCE"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].name").value("하린"));
+        mvc.perform(get(characters).with(member(owner)).param("positionValue", "33").param("sort", "IMPORTANCE"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].name").value("가람"))
+                .andExpect(jsonPath("$.data.items[1].importance").value(1))
+                .andExpect(jsonPath("$.data.items[2].importance").value(org.hamcrest.Matchers.nullValue()));
+        mvc.perform(get(characters).with(member(owner)).param("positionValue", "33").param("sort", "AGE_DESC"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].age").value(40))
+                .andExpect(jsonPath("$.data.items[2].age").value(org.hamcrest.Matchers.nullValue()));
+        mvc.perform(get(characters).with(member(owner)).param("positionValue", "33").param("sort", "FIRST_APPEARANCE_DESC"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[0].name").value("나린"))
+                .andExpect(jsonPath("$.data.items[0].firstRevealAt.value").value(25));
 
         UUID reader = UUID.randomUUID();
         when(books.currentPosition(reader, book))
@@ -259,6 +348,18 @@ class WikiDraftApiTests {
 
     private static Map<String, Object> profile(int at, String name) {
         return Map.of("name", name, "description", "", "revealAt", position(at));
+    }
+
+    private static Map<String, Object> ranked(int at, String name, int age, int importance) {
+        return Map.of("name", name, "description", "", "revealAt", position(at), "age", age, "importance", importance);
+    }
+
+    private static Map<String, Object> affiliation(String character, String organization, int from, int to) {
+        return Map.of("from", Map.of("type", "CHARACTER", "id", character),
+                "to", Map.of("type", "ORGANIZATION", "id", organization), "type", "AFFILIATION",
+                "description", "", "revealAt", position(from), "sourcePosition", position(from),
+                "events", List.of(Map.of("kind", "END", "description", "", "revealAt", position(to),
+                        "sourcePosition", position(to))));
     }
 
     private static org.springframework.test.web.servlet.request.RequestPostProcessor member(UUID id) {

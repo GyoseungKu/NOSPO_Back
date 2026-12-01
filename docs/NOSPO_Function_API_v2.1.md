@@ -791,16 +791,17 @@
 | 기능 | Method | 경로 | 쿼리 | 성공·data |
 | --- | --- | --- | --- | --- |
 | 존재·기본 정보 | GET | /books/{bookId}/wiki | positionValue? | 200 exists,wikiId:null|UUID,version:null|integer,appliedPosition |
-| 인물 목록 | GET | /books/{bookId}/wiki/characters | positionValue?,organizationId?,cursor?,limit? | 200 Page<CharacterSummary> + appliedPosition,wikiVersion |
+| 인물 목록 | GET | /books/{bookId}/wiki/characters | positionValue?,organizationId?,sort?,cursor?,limit? | 200 Page<CharacterSummary> + appliedPosition,wikiVersion |
 | 인물 상세 | GET | /books/{bookId}/wiki/characters/{characterId} | positionValue? | 200 CharacterDetail + appliedPosition,wikiVersion |
-| 단체 목록 | GET | /books/{bookId}/wiki/organizations | positionValue?,cursor?,limit? | 200 Page<OrganizationSummary> + appliedPosition,wikiVersion |
+| 단체 목록 | GET | /books/{bookId}/wiki/organizations | positionValue?,sort?,cursor?,limit? | 200 Page<OrganizationSummary> + appliedPosition,wikiVersion |
 | 단체 상세 | GET | /books/{bookId}/wiki/organizations/{organizationId} | positionValue? | 200 OrganizationDetail + appliedPosition,wikiVersion |
 | 관계 목록 | GET | /books/{bookId}/wiki/relations | positionValue?,type?,entityType?,entityId?,direction?(IN/OUT/BOTH),cursor?,limit? | 200 Page<VisibleRelation> + appliedPosition,wikiVersion |
 
 - positionValue는 생략 시 저장 current. 단위는 판본에서 결정. current보다 크면 422 POSITION_EXCEEDS_CURRENT. 음수·총 분량 초과도 거부한다.
 - 위키 미존재 기본 조회는 exists=false. 미존재 위키의 하위 리소스는 404. 존재하나 공개되지 않은 인물·단체는 404로 존재 여부도 숨긴다.
 - 필터링은 페이지네이션 전에 적용한다. 숨겨진 항목의 건수·이름·ID·종료 지점·이미지 URL을 노출하지 않는다.
-- CharacterSummary/OrganizationSummary: entityId,name,imageUrl:null|string,description:null|string. Detail은 해당 summary + profiles(선택된 공개 프로필),entries,relations 및 characters의 affiliations / organizations의 members.
+- CharacterSummary/OrganizationSummary 공통 필드는 entityId,name,imageUrl:null|string,description:null|string,firstRevealAt:Position이다. 인물에는 age:null|integer,importance:null|integer를 추가한다. 목록의 affiliations는 현재 유효한 소속의 {organizationId,name} 배열이며 단체 목록에서는 빈 배열이다. 상세에는 profiles(선택된 공개 프로필),entries,relations와 인물의 affiliations 또는 단체의 members를 관계 객체 배열로 반환한다.
+- sort는 ID(기본), NAME, NAME_DESC, AFFILIATION(소속명 가나다순), AFFILIATION_DESC, AGE(어린 순), AGE_DESC, IMPORTANCE(높은 순), IMPORTANCE_ASC, FIRST_APPEARANCE, FIRST_APPEARANCE_DESC를 지원한다. 복수 소속은 조회 지점에 유효한 소속 중 가나다순 첫 소속명을 양방향의 기준으로 사용한다. 소속이 없거나 숫자 값이 없는 인물은 마지막에 정렬하고, 동률은 entityId 오름차순이다. 단체의 소속명·나이·중요도 정렬은 ID 순으로 처리한다. 공개 범위와 소속을 필터링한 뒤 전체 결과를 정렬하며, 조회 지점·필터·정렬이 바뀌면 커서를 초기화한다.
 - profiles 응답은 조회 지점 이하의 최신 유효 프로필을 선택하며 미래 버전과 총 버전 수를 보내지 않는다. 단순 기본 정보 변경도 공개 지점별로 저장한다.
 - 인물 상세의 profiles에는 gender·personality를 포함한다. 기존 데이터에 값이 없으면 각 필드를 null로 반환하며 해당 프로필의 공개 지점을 적용한다. 초안·편집 정보·제출 스냅샷·관리자 조회에도 동일한 인물 프로필 모델을 사용한다.
 - VisibleRelation: relationId,from:{type,id,name},to:{type,id,name},type,description. 양 끝 대상이 모두 공개되어야 한다.
@@ -880,6 +881,7 @@ JPEG·PNG·WebP, 5 MiB, 실제 형식 검증·메타데이터 제거는 기존 �
 | Entry | entryId + EntryInput |
 | Entity | entityId,kind,firstRevealAt,profiles:Profile[],entries:Entry[] |
 
+- 인물 프로필의 age(해당 공개 지점 기준 만 나이, 0 이상의 정수)와 importance(작성자가 매긴 1~5의 정수, 5가 가장 높음)는 선택 입력이다. null을 허용하며 단체에는 두 필드를 보낼 수 없다. 프로필 PUT으로 교체할 때 값을 유지하려면 본문에 포함한다. 두 값 모두 프로필의 공개 지점과 기존 검수 절차를 따른다.
 - 인물은 EVENT/ABILITY/OTHER, 단체는 EVENT만 허용한다. 소속·구성원은 관계 API로 관리한다.
 - characters의 대상 추가·프로필 추가·전체 수정에는 CharacterProfileInput을, organizations에는 OrganizationProfileInput을 사용한다. 인물 성별·성향은 선택 입력이며 입력하지 않은 값은 null로 보낸다. personality는 description과 별도 필드다.
 - 프로필 PUT은 전체 교체이므로 변경하지 않는 필드도 포함하여 해당 모델의 전체 필드를 전송한다. 인물의 gender·personality도 포함하고, 단체의 role은 null만 허용한다. 단체에 gender·personality를 보내거나 role에 null 이외의 값을 보내면 422 VALIDATION_ERROR다. 문자열 길이 제한 위반도 동일하다.

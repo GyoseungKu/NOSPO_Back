@@ -136,6 +136,13 @@ class SwaggerUiTests {
         assertThat(doc.at("/components/schemas/GraphRequest/properties").has("termVersionId")).isFalse();
         assertThat(doc.at("/components/schemas/GraphAccepted/properties").has("questionId")).isFalse();
         assertThat(graph.path("responses").has("202")).isTrue();
+        var publicWiki = paths.path("/api/v1/books/{bookId}/wiki/{kind}").path("get");
+        assertThat(publicWiki.path("parameters").values().stream()
+                .anyMatch(p -> "sort".equals(p.path("name").asString())
+                        && p.path("schema").path("enum").values().stream()
+                        .anyMatch(value -> "NAME".equals(value.asString())))).isTrue();
+        assertThat(doc.at("/components/schemas/WikiVisibleEntity/properties/affiliations").path("type").asString())
+                .isEqualTo("array");
 
         String root = "/api/v1/wiki/drafts";
         var draft = paths.path(root + "/{draftId}");

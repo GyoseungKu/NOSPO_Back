@@ -5,9 +5,14 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.List;
+import java.util.Locale;
+import java.util.TreeMap;
 import java.util.UUID;
-import java.util.function.Predicate;
+import java.text.Collator;
+import java.util.Base64;
 
+import kr.nospo.support.ApiException;
+import kr.nospo.support.Secrets;
 import kr.nospo.wiki.application.WikiBookAccess.Position;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
@@ -21,16 +26,22 @@ public class WikiPublic {
     private final WikiStore store;
     private final WikiDrafts drafts;
     private final ObjectMapper json;
+    private final Secrets secrets;
 
-    public WikiPublic(WikiStore store, WikiDrafts drafts, ObjectMapper json) {
+    public WikiPublic(WikiStore store, WikiDrafts drafts, ObjectMapper json, Secrets secrets) {
         this.store = store;
         this.drafts = drafts;
         this.json = json;
+        this.secrets = secrets;
     }
 
     public record Snapshot(UUID wikiId, int version, Position position, JsonNode content) {}
     public record Info(boolean exists, UUID wikiId, Integer version, Position appliedPosition) {}
     public record Page(List<JsonNode> items, String nextCursor, boolean hasNext, Position appliedPosition, int wikiVersion) {}
+    public enum EntitySort {
+        ID, NAME, NAME_DESC, AFFILIATION, AFFILIATION_DESC, AGE, AGE_DESC, IMPORTANCE, IMPORTANCE_ASC,
+        FIRST_APPEARANCE, FIRST_APPEARANCE_DESC
+    }
 
     public Info info(UUID member, UUID book, Integer value) {
         Position position = resolve(member, book, value);
@@ -80,15 +91,128 @@ public class WikiPublic {
         return new Snapshot(version.wikiId(), version.version(), position, content);
     }
 
-    public Page list(UUID member, UUID book, Integer value, String kind, UUID organization, String cursor, int limit) {
+    public Page list(UUID member, UUID book, Integer value, String kind, UUID organization, EntitySort sort,
+                     String cursor, int limit) {
+        WikiReviews.validateLimit(limit);
         var snapshot = snapshot(book, resolve(member, book, value));
+        var affiliations = "characters".equals(kind) ? visibleAffiliations(snapshot)
+                : Map.<String, Map<String, String>>of();
         var rows = new ArrayList<JsonNode>();
         for (var entity : snapshot.content().path(kind)) {
             String id = entity.path("entityId").asString();
-            if (organization == null || matches(snapshot, orgRelation(id, organization.toString())))
-                rows.add(summary(entity, snapshot.position()));
+            var groups = affiliations.getOrDefault(id, Map.of());
+            if (organization != null && !groups.containsKey(organization.toString())) continue;
+            var row = summary(entity, snapshot.position());
+            var output = row.putArray("affiliations");
+            groups.forEach((groupId, name) -> output.addObject().put("organizationId", groupId).put("name", name));
+            rows.add(row);
         }
-        return page(snapshot, rows, "entityId", cursor, limit);
+        rows.sort(entityOrder(sort));
+        String scope = "wiki:entities:v1:" + member + ":" + book + ":" + snapshot.version() + ":"
+                + snapshot.position().unit() + ":" + snapshot.position().value() + ":" + kind + ":" + organization + ":" + sort;
+        int start = entityPageStart(rows, scope, cursor, sort, snapshot.version());
+        int end = Math.min(rows.size(), start + limit);
+        var items = List.copyOf(rows.subList(start, end));
+        boolean more = end < rows.size();
+        return new Page(items, more ? entityCursor(scope, items.getLast().path("entityId").asString()) : null,
+                more, snapshot.position(), snapshot.version());
+    }
+
+    private static Comparator<JsonNode> entityOrder(EntitySort sort) {
+        Comparator<JsonNode> byId = Comparator.comparing(row -> row.path("entityId").asString());
+        return switch (sort) {
+            case ID -> byId;
+            case NAME, NAME_DESC -> {
+                var names = koreanNames();
+                Comparator<JsonNode> byName = Comparator.comparing(row -> row.path("name").asString(), names);
+                yield (sort == EntitySort.NAME_DESC ? byName.reversed() : byName).thenComparing(byId);
+            }
+            case AFFILIATION, AFFILIATION_DESC -> {
+                Comparator<String> names = koreanNames();
+                var order = sort == EntitySort.AFFILIATION_DESC ? names.reversed() : names;
+                yield Comparator.comparing((JsonNode row) -> firstAffiliationName(row, names),
+                        Comparator.nullsLast(order)).thenComparing(byId);
+            }
+            case AGE, AGE_DESC -> numberOrder("age", sort == EntitySort.AGE_DESC).thenComparing(byId);
+            case IMPORTANCE, IMPORTANCE_ASC ->
+                numberOrder("importance", sort == EntitySort.IMPORTANCE).thenComparing(byId);
+            case FIRST_APPEARANCE, FIRST_APPEARANCE_DESC -> {
+                Comparator<JsonNode> first = Comparator.comparingInt(row -> row.path("firstRevealAt").path("value").asInt());
+                yield (sort == EntitySort.FIRST_APPEARANCE_DESC ? first.reversed() : first).thenComparing(byId);
+            }
+        };
+    }
+
+    private static Comparator<String> koreanNames() {
+        var collator = Collator.getInstance(Locale.KOREAN);
+        collator.setStrength(Collator.SECONDARY);
+        return collator::compare;
+    }
+
+    private static String firstAffiliationName(JsonNode row, Comparator<String> names) {
+        String first = null;
+        for (var affiliation : row.path("affiliations")) {
+            String name = affiliation.path("name").asString();
+            if (!name.isBlank() && (first == null || names.compare(name, first) < 0)) first = name;
+        }
+        return first;
+    }
+
+    private static Comparator<JsonNode> numberOrder(String field, boolean descending) {
+        Comparator<Integer> values = descending ? Comparator.reverseOrder() : Comparator.naturalOrder();
+        return Comparator.comparing(row -> {
+            var value = row.path(field);
+            return value.isIntegralNumber() && value.canConvertToInt() ? value.intValue() : null;
+        }, Comparator.nullsLast(values));
+    }
+
+    private String entityCursor(String scope, String entityId) {
+        String signature = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(secrets.fingerprint(scope + ":" + entityId));
+        return "e1:" + entityId + ":" + signature;
+    }
+
+    private int entityPageStart(List<JsonNode> rows, String scope, String cursor, EntitySort sort, int version) {
+        if (cursor == null) return 0;
+        if (cursor.length() > 100) throw new ApiException(400, "INVALID_CURSOR");
+        String[] parts = cursor.split(":", -1);
+        String after = parts.length > 1 ? parts[1] : "";
+        if (parts.length == 3 && cursor.equals(entityCursor(scope, after))) {
+            for (int i = 0; i < rows.size(); i++) {
+                if (after.equals(rows.get(i).path("entityId").asString())) return i + 1;
+            }
+        }
+        // Existing version:UUID cursors remain valid for the original ID order only.
+        if (parts.length == 2 && sort == EntitySort.ID && Integer.toString(version).equals(parts[0])) {
+            try {
+                if (UUID.fromString(after).toString().equals(after)) {
+                    int index = 0;
+                    while (index < rows.size() && rows.get(index).path("entityId").asString().compareTo(after) <= 0) index++;
+                    return index;
+                }
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+        throw new ApiException(400, "INVALID_CURSOR");
+    }
+
+    private static Map<String, Map<String, String>> visibleAffiliations(Snapshot snapshot) {
+        var result = new HashMap<String, Map<String, String>>();
+        var nodes = entitiesById(snapshot);
+        for (var relation : snapshot.content().path("relations")) {
+            if (!"AFFILIATION".equals(relation.path("type").asString())) continue;
+            var from = relation.path("from");
+            var to = relation.path("to");
+            if (!"CHARACTER".equals(from.path("type").asString()) || !"ORGANIZATION".equals(to.path("type").asString()))
+                continue;
+            String groupId = to.path("id").asString();
+            var group = nodes.get(groupId);
+            if (group != null && nodes.containsKey(from.path("id").asString())) {
+                result.computeIfAbsent(from.path("id").asString(), ignored -> new TreeMap<>())
+                        .put(groupId, group.path("profiles").path(0).path("name").asString());
+            }
+        }
+        return result;
     }
 
     public JsonNode entity(UUID member, UUID book, Integer value, String kind, UUID id) {
@@ -174,6 +298,11 @@ public class WikiPublic {
         var profile = entity.path("profiles").path(0);
         var node = json.createObjectNode().put("entityId", entity.path("entityId").asString());
         for (String key : List.of("name", "description")) node.set(key, profile.has(key) ? profile.get(key) : json.nullNode());
+        node.set("firstRevealAt", entity.path("firstRevealAt"));
+        if ("CHARACTER".equals(entity.path("kind").asString())) {
+            for (String key : List.of("age", "importance"))
+                node.set(key, profile.has(key) ? profile.get(key) : json.nullNode());
+        }
         if (profile.hasNonNull("imageAssetId")) node.put("imageUrl", "/api/v1/wiki/assets/" + profile.path("imageAssetId").asString()
                 + "?positionValue=" + position.value());
         else node.putNull("imageUrl");
@@ -213,14 +342,4 @@ public class WikiPublic {
                 && (id == null || id.toString().equals(target.path("id").asString()));
     }
 
-    private static boolean matches(Snapshot snapshot, Predicate<JsonNode> predicate) {
-        for (var relation : snapshot.content().path("relations")) if (predicate.test(relation)) return true;
-        return false;
-    }
-
-    private static Predicate<JsonNode> orgRelation(String character, String organization) {
-        return relation -> "AFFILIATION".equals(relation.path("type").asString())
-                && character.equals(relation.path("from").path("id").asString())
-                && organization.equals(relation.path("to").path("id").asString());
-    }
 }

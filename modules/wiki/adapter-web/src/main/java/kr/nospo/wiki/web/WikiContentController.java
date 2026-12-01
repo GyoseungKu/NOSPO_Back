@@ -44,13 +44,18 @@ class WikiContentController {
     }
 
     @GetMapping("/books/{bookId}/wiki/{kind:characters|organizations}")
-    @Operation(summary = "공개 인물·단체 목록", description = "조회 지점에서 공개된 인물 또는 단체를 페이지 단위로 반환합니다.")
+    @Operation(summary = "공개 인물·단체 목록", description = "조회 지점에서 공개된 인물 또는 단체를 페이지 단위로 반환합니다. "
+            + "인물의 affiliations는 현재 유효한 소속입니다. AGE와 IMPORTANCE는 공개 프로필 값이며 누락값은 마지막입니다. "
+            + "AFFILIATION은 가나다순 첫 유효 소속명 기준이며 소속이 없으면 마지막입니다. "
+            + "단체에 해당하지 않는 정렬은 entityId 순으로 반환합니다. "
+            + "정렬 또는 필터가 바뀌면 커서를 비웁니다.")
     ApiResponse<?> list(Principal principal, @PathVariable UUID bookId, @PathVariable String kind,
                         @RequestParam(required = false) Integer positionValue,
                         @RequestParam(required = false) UUID organizationId, @RequestParam(required = false) String cursor,
+                        @RequestParam(defaultValue = "ID") WikiPublic.EntitySort sort,
                         @RequestParam(defaultValue = "20") int limit) {
         return ApiResponse.of(wiki.list(member(principal), bookId, positionValue, kind,
-                "characters".equals(kind) ? organizationId : null, cursor, limit));
+                "characters".equals(kind) ? organizationId : null, sort, cursor, limit));
     }
 
     @GetMapping("/books/{bookId}/wiki/{kind:characters|organizations}/{entityId}")

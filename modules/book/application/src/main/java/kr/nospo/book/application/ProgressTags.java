@@ -30,7 +30,7 @@ public class ProgressTags {
         if (values.isEmpty()) throw new ApiException(428, "PRECONDITION_REQUIRED");
         String value = values.getFirst().trim();
         if (values.size() != 1 || !FORMAT.matcher(value).matches())
-            throw new ApiException(400, "INVALID_REQUEST");
+            throw new ApiException(400, "INVALID_REQUEST", "If-Match", "INVALID_ETAG_FORMAT");
         return value;
     }
 

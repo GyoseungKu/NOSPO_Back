@@ -40,6 +40,11 @@ class TransientBookCatalog {
         return find(bookId).filter(book -> bookId.equals(temporaryId(book.source(), book.sourceItemId())));
     }
 
+    Optional<Book> findBySource(String source, String sourceItemId) {
+        return find(temporaryId(source, sourceItemId))
+                .filter(book -> source.equals(book.source()) && sourceItemId.equals(book.sourceItemId()));
+    }
+
     private UUID temporaryId(String source, String sourceItemId) {
         byte[] key = Arrays.copyOf(secrets.fingerprint("book:transient:v1:" + source + ":" + sourceItemId), 16);
         key[6] = (byte) ((key[6] & 0x0f) | 0x80);

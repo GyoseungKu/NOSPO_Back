@@ -17,6 +17,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 import tools.jackson.databind.JsonNode;
+import kr.nospo.book.application.ShelfCoverPresentation;
 
 @RestController
 @RequestMapping("/api/v1/me/shelf")
@@ -32,9 +33,11 @@ public class ShelfController {
             "meta":{"requestId":"e60f757c-aac7-4fdc-ad95-f77af366faba"}}
             """;
     private final ShelfService shelf;
+    private final ShelfCoverPresentation covers;
 
-    public ShelfController(ShelfService shelf) {
+    public ShelfController(ShelfService shelf, ShelfCoverPresentation covers) {
         this.shelf = shelf;
+        this.covers = covers;
     }
 
     @GetMapping
@@ -51,7 +54,7 @@ public class ShelfController {
             @RequestParam(required = false) String cursor,
             @Parameter(schema = @Schema(type = "integer", minimum = "1", maximum = "100", defaultValue = "20"))
             @RequestParam(required = false) String limit) {
-        return kr.nospo.support.ApiResponse.of(shelf.list(owner(jwt), bookType, sort, cursor, BookRequest.limit(limit)));
+        return kr.nospo.support.ApiResponse.of(covers.enrich(shelf.list(owner(jwt), bookType, sort, cursor, BookRequest.limit(limit))));
     }
 
     @PostMapping
@@ -80,7 +83,7 @@ public class ShelfController {
             @RequestBody AddRequest input) {
         if (input.bookId() == null) throw new ApiException(400, "INVALID_REQUEST");
         return kr.nospo.support.ApiResponse.of(
-                shelf.add(owner(jwt), session(jwt), BookRequest.id(input.bookId()), input.validatedPosition()));
+                covers.enrich(shelf.add(owner(jwt), session(jwt), BookRequest.id(input.bookId()), input.validatedPosition())));
     }
 
     @GetMapping("/{bookId}")
@@ -92,7 +95,7 @@ public class ShelfController {
                 @ApiResponse(responseCode = "404", description = "RESOURCE_NOT_FOUND")})
     public kr.nospo.support.ApiResponse<ShelfItem> detail(@AuthenticationPrincipal Jwt jwt,
             @Parameter(schema = @Schema(type = "string", format = "uuid")) @PathVariable String bookId) {
-        return kr.nospo.support.ApiResponse.of(shelf.detail(owner(jwt), BookRequest.id(bookId)));
+        return kr.nospo.support.ApiResponse.of(covers.enrich(shelf.detail(owner(jwt), BookRequest.id(bookId))));
     }
 
     @DeleteMapping("/{bookId}")

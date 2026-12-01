@@ -255,12 +255,15 @@ class WikiAiOpenApiConfig {
     record ErrorMeta(UUID requestId) {}
     record WikiPosition(String unit, int value) {}
     record WikiCharacterProfileInput(String name, String gender, String personality, String description, String role,
-                                     UUID imageAssetId, WikiPosition revealAt) {}
+                                     UUID imageAssetId, WikiPosition revealAt,
+                                     @io.swagger.v3.oas.annotations.media.Schema(nullable = true, minimum = "0") Integer age,
+                                     @io.swagger.v3.oas.annotations.media.Schema(nullable = true, minimum = "1", maximum = "5")
+                                     Integer importance) {}
     record WikiOrganizationProfileInput(String name, String description, Void role, UUID imageAssetId, WikiPosition revealAt) {}
     record WikiCharacterInput(WikiPosition firstRevealAt, WikiCharacterProfileInput profile) {}
     record WikiOrganizationInput(WikiPosition firstRevealAt, WikiOrganizationProfileInput profile) {}
     record WikiProfile(UUID profileId, String name, String gender, String personality, String description,
-                       String role, UUID imageAssetId, WikiPosition revealAt) {}
+                       String role, UUID imageAssetId, WikiPosition revealAt, Integer age, Integer importance) {}
     record WikiEntry(UUID entryId, String type, String title, String content, WikiPosition revealAt, WikiPosition sourcePosition) {}
     record WikiEntity(UUID entityId, String kind, WikiPosition firstRevealAt, List<WikiProfile> profiles, List<WikiEntry> entries) {}
     record WikiEndpoint(String type, UUID id) {}
@@ -287,10 +290,13 @@ class WikiAiOpenApiConfig {
     record WikiChange(String entityType, UUID entityId, String field, Object before, Object after) {}
     record WikiReviewDiff(Integer baseVersion, int currentVersion, boolean versionConflict, List<WikiChange> changes) {}
     record WikiActivity(UUID activityId, UUID bookId, UUID draftId, UUID submissionId, String type, Instant occurredAt) {}
-    record WikiVisibleEntity(UUID entityId, String name, String imageUrl, String description) {}
+    record WikiAffiliation(UUID organizationId, String name) {}
+    record WikiVisibleEntity(UUID entityId, String name, String imageUrl, String description, WikiPosition firstRevealAt,
+                             Integer age, Integer importance, List<WikiAffiliation> affiliations) {}
     record WikiNamedEndpoint(String type, UUID id, String name) {}
     record WikiVisibleRelation(UUID relationId, WikiNamedEndpoint from, WikiNamedEndpoint to, String type, String description) {}
-    record WikiVisibleDetail(UUID entityId, String name, String imageUrl, String description, List<WikiProfile> profiles,
+    record WikiVisibleDetail(UUID entityId, String name, String imageUrl, String description, WikiPosition firstRevealAt,
+                             Integer age, Integer importance, List<WikiProfile> profiles,
                              List<WikiEntry> entries, List<WikiVisibleRelation> relations, List<WikiVisibleRelation> affiliations,
                              List<WikiVisibleRelation> members, WikiPosition appliedPosition, int wikiVersion) {}
 }

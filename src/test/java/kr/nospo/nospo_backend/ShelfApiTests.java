@@ -396,6 +396,7 @@ class ShelfApiTests {
             error(add(member(false), temporary, "PAGE", 20), 403, "TERMS_RECONSENT_REQUIRED");
             assertThat(catalogRows(isbn)).isZero();
             var created = data(mvc.perform(add(owner, temporary, "PAGE", 20)).andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.data.book.coverUrl").value("https://example.test/cover"))
                     .andExpect(jsonPath("$.data.progressPercent").value(org.hamcrest.Matchers.nullValue())));
             UUID permanent = UUID.fromString(created.path("book").path("bookId").asString());
             assertThat(permanent).isNotEqualTo(temporary);
@@ -411,12 +412,13 @@ class ShelfApiTests {
                     .andExpect(jsonPath("$.data.publicationDate").value(org.hamcrest.Matchers.nullValue()))
                     .andExpect(jsonPath("$.data.totalUnits").value(org.hamcrest.Matchers.nullValue()));
             mvc.perform(get(SHELF).header("Authorization", owner.bearer())).andExpect(status().isOk())
-                    .andExpect(jsonPath("$.data.items[0].book.bookId").value(permanent.toString()));
+                    .andExpect(jsonPath("$.data.items[0].book.bookId").value(permanent.toString()))
+                    .andExpect(jsonPath("$.data.items[0].book.coverUrl").value("https://example.test/cover"));
             mvc.perform(detail(owner, permanent)).andExpect(status().isOk())
                     .andExpect(jsonPath("$.data.book.authors").isEmpty())
                     .andExpect(jsonPath("$.data.book.isbn").value(isbn))
                     .andExpect(jsonPath("$.data.book.publisher").value(org.hamcrest.Matchers.nullValue()))
-                    .andExpect(jsonPath("$.data.book.coverUrl").value(org.hamcrest.Matchers.nullValue()));
+                    .andExpect(jsonPath("$.data.book.coverUrl").value("https://example.test/cover"));
             assertThat(records(owner, permanent)).isZero();
             expectPages(owner, day, 0);
             error(progressGet(other, permanent), 404, "RESOURCE_NOT_FOUND");
@@ -451,6 +453,19 @@ class ShelfApiTests {
             time.now.updateAndGet(t -> t.plusSeconds(301));
             error(add(member(true), temporary, "PAGE", 0), 404, "RESOURCE_NOT_FOUND");
             mvc.perform(get(BOOKS + "/" + permanent)).andExpect(status().isOk());
+            when(provider.search(isbn, SearchType.ISBN, null, 5)).thenThrow(new BookSearchProvider.Unavailable());
+            mvc.perform(detail(owner, permanent)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.book.coverUrl").value(org.hamcrest.Matchers.nullValue()));
+            time.now.updateAndGet(t -> t.plusSeconds(301));
+            org.mockito.Mockito.doReturn(new BookSearchProvider.Results(List.of(
+                    new EditionMetadata(unselectedIsbn, "Another edition", List.of(), null, null,
+                            unselectedIsbn, "https://example.test/wrong", null, null, null),
+                    new EditionMetadata(isbn, "Selected edition", List.of(), null, null,
+                            isbn, "https://example.test/cover", null, null, null)), null))
+                    .when(provider).search(isbn, SearchType.ISBN, null, 5);
+            mvc.perform(detail(owner, permanent)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.book.coverUrl").value("https://example.test/cover"));
+            assertThat(bookCatalog.find(permanent).orElseThrow().coverUrl()).isNull();
             kakao.assertSingleSearch();
         }
     }
@@ -582,25 +597,33 @@ class ShelfApiTests {
     void progressValidatesEtagsAndPositionsWithoutChangingStateOnFailure() throws Exception {
         var owner = member(true);
         var other = member(true);
-        UUID book = edition("BOOK", "ETag", 50);
+        UUID book = edition("BOOK", "ETag", 150);
         UUID otherBook = edition("BOOK", "Other edition", 50);
         mvc.perform(add(owner, book, "PAGE", 10)).andExpect(status().isCreated());
         mvc.perform(add(owner, otherBook, "PAGE", 10)).andExpect(status().isCreated());
         mvc.perform(add(other, book, "PAGE", 10)).andExpect(status().isCreated());
         String tag = progressTag(owner, book, 0);
-        String body = "{\"position\":{\"unit\":\"PAGE\",\"value\":15}}";
+        String body = "{\"position\":{\"unit\":\"PAGE\",\"value\":100}}";
         error(progressPatch(owner, book, body), 428, "PRECONDITION_REQUIRED");
         for (String invalid : List.of("*", "W/" + tag, "\"progress-0\"", tag + ", " + tag, "")) {
             error(progressPatch(owner, book, body).header("If-Match", invalid), 400, "INVALID_REQUEST");
         }
-        error(progressPatch(owner, book, body).header("If-Match", tag, tag), 400, "INVALID_REQUEST");
+        mvc.perform(progressPatch(owner, book, body).header("If-Match", tag, tag))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.error.details[0].field").value("If-Match"))
+                .andExpect(jsonPath("$.error.details[0].reason").value("INVALID_ETAG_FORMAT"));
+        mvc.perform(progressPatch(owner, book, "{").header("If-Match", tag))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.details[0].field").value("body"))
+                .andExpect(jsonPath("$.error.details[0].reason").value("UNREADABLE_JSON"));
         for (String wrong : List.of(progressTag(owner, otherBook, 0), progressTag(other, book, 0),
                 tag.replaceFirst("progress-0-(.)", tag.charAt(12) == 'A' ? "progress-0-B" : "progress-0-A"))) {
             error(progressPatch(owner, book, body).header("If-Match", wrong), 412, "VERSION_MISMATCH");
         }
         for (String invalid : List.of("null", "{\"unit\":null,\"value\":5}", "{\"unit\":\"PAGE\",\"value\":null}",
                 "{\"unit\":\"PAGE\",\"value\":2.5}", "{\"unit\":\"PAGE\",\"value\":\"5\"}",
-                "{\"unit\":\"PAGE\",\"value\":-1}", "{\"unit\":\"PAGE\",\"value\":51}",
+                "{\"unit\":\"PAGE\",\"value\":-1}", "{\"unit\":\"PAGE\",\"value\":151}",
                 "{\"unit\":\"EPISODE\",\"value\":5}")) {
             error(progressPatch(owner, book, "{\"position\":" + invalid + "}").header("If-Match", tag), 422,
                     "INVALID_POSITION");
@@ -608,7 +631,8 @@ class ShelfApiTests {
         assertThat(progressTag(owner, book, 0)).isEqualTo(tag);
         assertThat(records(owner, book)).isZero();
         var updated = progressPatch(owner, book, body).header("if-match", tag);
-        mvc.perform(updated).andExpect(status().isOk());
+        mvc.perform(updated).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.currentPosition.value").value(100));
         error(progressPatch(owner, book, body).header("If-Match", tag), 412, "VERSION_MISMATCH");
         assertThat(records(owner, book)).isOne();
     }

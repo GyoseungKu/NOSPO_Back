@@ -53,9 +53,17 @@ class WikiDraftController {
     record CharacterInput(PositionValue firstRevealAt, JsonNode profile) {}
     record AppearanceInput(PositionValue firstRevealAt) {}
     record ProfileRequest(String name, String gender, String personality, String description, String role,
-                          UUID imageAssetId, PositionValue revealAt) {
+                          UUID imageAssetId, PositionValue revealAt, JsonNode age, JsonNode importance) {
         ProfileInput parse() {
-            return new ProfileInput(name, gender, personality, description, role, imageAssetId, position(revealAt));
+            return new ProfileInput(name, gender, personality, description, role, imageAssetId, position(revealAt),
+                    optionalInteger(age, "age"), optionalInteger(importance, "importance"));
+        }
+
+        private static Integer optionalInteger(JsonNode value, String field) {
+            if (value == null || value.isNull()) return null;
+            if (!value.isIntegralNumber() || !value.canConvertToInt())
+                throw new ApiException(422, "VALIDATION_ERROR", field, "INVALID_INTEGER");
+            return value.intValue();
         }
     }
 
@@ -159,7 +167,8 @@ class WikiDraftController {
 
     private ProfileInput parseProfile(JsonNode input, String kind) {
         if (input == null || !input.isObject() || ("organizations".equals(kind)
-                && (input.has("gender") || input.has("personality")))) throw new ApiException(422, "VALIDATION_ERROR");
+                && (input.has("gender") || input.has("personality") || input.has("age") || input.has("importance"))))
+            throw new ApiException(422, "VALIDATION_ERROR");
         return json.treeToValue(input, ProfileRequest.class).parse();
     }
 

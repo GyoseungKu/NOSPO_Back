@@ -44,7 +44,7 @@ public class WikiDrafts {
 
     public record Create(UUID bookId, Mode mode, Position position, UUID wikiId, Integer baseWikiVersion) {}
     public record ProfileInput(String name, String gender, String personality, String description, String role,
-                               UUID imageAssetId, Position revealAt) {}
+                               UUID imageAssetId, Position revealAt, Integer age, Integer importance) {}
     public record Summary(UUID draftId, UUID bookId, Mode mode, DraftStatus status, Position position,
                           Integer baseWikiVersion, UUID parentSubmissionId, long revision, Instant updatedAt) {}
     public record Detail(UUID draftId, UUID bookId, Mode mode, DraftStatus status, Position position,
@@ -273,11 +273,16 @@ public class WikiDrafts {
                 || input.description() == null || tooLong(input.name(), 100) || tooLong(input.gender(), 50)
                 || tooLong(input.personality(), 1000) || tooLong(input.description(), 5000) || tooLong(input.role(), 100))
             throw invalid();
-        if ("organizations".equals(kind) && (input.role() != null || input.gender() != null || input.personality() != null))
+        if (input.age() != null && input.age() < 0)
+            throw new ApiException(422, "VALIDATION_ERROR", "age", "OUT_OF_RANGE");
+        if (input.importance() != null && (input.importance() < 1 || input.importance() > 5))
+            throw new ApiException(422, "VALIDATION_ERROR", "importance", "OUT_OF_RANGE");
+        if ("organizations".equals(kind) && (input.role() != null || input.gender() != null || input.personality() != null
+                || input.age() != null || input.importance() != null))
             throw invalid();
         if (input.imageAssetId() != null) lookup(draft.content().path("assets"), "assetId", input.imageAssetId());
         ObjectNode profile = json.valueToTree(input);
-        if ("organizations".equals(kind)) profile.remove(List.of("gender", "personality"));
+        if ("organizations".equals(kind)) profile.remove(List.of("gender", "personality", "age", "importance"));
         return profile.put("profileId", profileId.toString());
     }
 

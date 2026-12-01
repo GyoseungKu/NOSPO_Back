@@ -91,7 +91,12 @@ public class ReadingController {
                     @ExampleObject(name = "EPISODE", value = "{\"position\":{\"unit\":\"EPISODE\",\"value\":45}}")}))
             @RequestBody UpdateRequest input) {
         UUID owner = owner(jwt);
-        UUID edition = BookRequest.id(bookId);
+        UUID edition;
+        try {
+            edition = BookRequest.id(bookId);
+        } catch (ApiException invalid) {
+            throw new ApiException(400, "INVALID_REQUEST", "bookId", "INVALID_UUID");
+        }
         String ifMatch = tags.requireSingle(Collections.list(request.getHeaders(HttpHeaders.IF_MATCH)));
         var update = shelf.changeProgress(owner, UUID.fromString(jwt.getClaimAsString("sid")), edition,
                 ifMatch, BookRequest.position(input.position()));
