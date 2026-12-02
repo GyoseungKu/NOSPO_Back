@@ -26,7 +26,6 @@ import static kr.nospo.wiki.application.WikiBookAccess.Position;
 import static kr.nospo.wiki.application.WikiStore.*;
 
 @Service
-@Transactional(isolation = Isolation.READ_COMMITTED)
 public class WikiDrafts {
     private final WikiStore store;
     private final WikiWorkflowStore workflow;
@@ -64,6 +63,7 @@ public class WikiDrafts {
         public List<String> ids() { return ids; }
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Detail create(UUID member, Create input) {
         workflow.lockMember(member);
         if (input.bookId() == null || input.mode() == null || input.position() == null) throw invalid();
@@ -102,11 +102,13 @@ public class WikiDrafts {
                 draft.id(), null, action, draft.memberId(), null, null, null, now()));
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Detail detail(UUID member, UUID id) {
         var draft = find(member, id);
         return detail(draft, readableSnapshot(draft, draft.snapshot()));
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Page list(UUID member, UUID book, String cursor, int limit) {
         if (limit < 1 || limit > 100) throw invalid();
         var rows = store.drafts(member, book, decode(cursor), limit + 1);
@@ -120,6 +122,7 @@ public class WikiDrafts {
         return new Page(items, next, more);
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Summary changePosition(UUID member, UUID id, String tag, Position position) {
         workflow.lockMember(member);
         Draft draft = editable(member, id, tag);
@@ -132,17 +135,20 @@ public class WikiDrafts {
         return summary(save(draft, position, content));
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void delete(UUID member, UUID id, String tag) {
         workflow.lockMember(member);
         Draft draft = editable(member, id, tag);
         if (!store.deleteDraft(member, id, draft.revision())) throw mismatch();
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public JsonNode character(UUID member, UUID id, UUID entityId, String kind) {
         var draft = find(member, id);
         return lookup(readableSnapshot(draft, draft.snapshot()).path(kind), "entityId", entityId);
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Edit addCharacter(UUID member, UUID id, String tag, Position first, ProfileInput input, String kind) {
         return edit(member, id, tag, draft -> {
             var entity = json.createObjectNode();
@@ -157,6 +163,7 @@ public class WikiDrafts {
         });
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Edit moveCharacter(UUID member, UUID id, String tag, UUID entityId, Position first, String kind) {
         return edit(member, id, tag, draft -> {
             var entity = entity(draft, kind, entityId);
@@ -178,6 +185,7 @@ public class WikiDrafts {
         });
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Edit deleteCharacter(UUID member, UUID id, String tag, UUID entityId, String kind) {
         return edit(member, id, tag, draft -> {
             var characters = snapshotArray(draft.content(), kind);
@@ -189,6 +197,7 @@ public class WikiDrafts {
         });
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Edit saveProfile(UUID member, UUID id, String tag, UUID entityId, UUID profileId, ProfileInput input, String kind) {
         return edit(member, id, tag, draft -> {
             var entity = entity(draft, kind, entityId);
@@ -206,6 +215,7 @@ public class WikiDrafts {
         });
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Edit deleteProfile(UUID member, UUID id, String tag, UUID entityId, UUID profileId, String kind) {
         return edit(member, id, tag, draft -> {
             var entity = entity(draft, kind, entityId);
@@ -220,6 +230,8 @@ public class WikiDrafts {
 
     record Editing(Position position, ObjectNode content) {}
 
+    // Entry point for asset and entity mutations that call the draft service directly.
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     Edit edit(UUID member, UUID id, String tag, Function<Editing, JsonNode> change) {
         workflow.lockMember(member);
         Draft draft = editable(member, id, tag);

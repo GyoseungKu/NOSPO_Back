@@ -332,9 +332,7 @@ public class WikiPublic {
 
     private Position resolve(UUID member, UUID book, Integer value) {
         var scope = drafts.scope();
-        if (value == null) return scope.resolve(member, book, null);
-        var edition = edition(book);
-        return scope.resolve(member, book, new Position(edition.positionUnit(), value));
+        return value == null ? scope.resolve(member, book, null) : scope.resolveValue(member, book, value);
     }
 
     private static boolean endpoint(JsonNode target, String type, UUID id) {

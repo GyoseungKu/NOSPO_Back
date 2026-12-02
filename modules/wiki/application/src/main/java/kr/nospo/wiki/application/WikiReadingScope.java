@@ -14,7 +14,19 @@ public final class WikiReadingScope {
 
     /** The caller must authorize the member before resolving a reading scope. */
     public Position resolve(UUID memberId, UUID bookId, Position requested) {
-        var edition = books.find(bookId).orElseThrow(() -> new ApiException(404, "RESOURCE_NOT_FOUND"));
+        return resolve(memberId, bookId, edition(bookId), requested);
+    }
+
+    Position resolveValue(UUID memberId, UUID bookId, int value) {
+        var edition = edition(bookId);
+        return resolve(memberId, bookId, edition, new Position(edition.positionUnit(), value));
+    }
+
+    private WikiBookAccess.Edition edition(UUID bookId) {
+        return books.find(bookId).orElseThrow(() -> new ApiException(404, "RESOURCE_NOT_FOUND"));
+    }
+
+    private Position resolve(UUID memberId, UUID bookId, WikiBookAccess.Edition edition, Position requested) {
         var current = books.currentPosition(memberId, bookId)
                 .orElseThrow(() -> new ApiException(403, "SHELF_REQUIRED"));
         var selected = requested == null ? current : requested;
