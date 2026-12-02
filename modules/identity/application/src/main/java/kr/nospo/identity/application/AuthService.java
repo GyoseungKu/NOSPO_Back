@@ -68,7 +68,7 @@ public class AuthService {
                     return new Session(
                             tokens.accessToken(),
                             "Bearer",
-                            900,
+                            tokens.expiresIn(),
                             tokens.refreshToken(),
                             tokens.refreshExpiresAt(),
                             member);
@@ -95,10 +95,11 @@ public class AuthService {
                                 return null;
                             String fresh = secrets.token();
                             store.rotate(old, UUID.randomUUID(), secrets.hash(fresh), now);
+                            var access = crypto.accessToken(old.member(), old.session(), now);
                             return new Session(
-                                    crypto.accessToken(old.member(), old.session(), now),
+                                    access.value(),
                                     "Bearer",
-                                    900,
+                                    access.expiresIn(),
                                     fresh,
                                     old.expiry(),
                                     old.member());

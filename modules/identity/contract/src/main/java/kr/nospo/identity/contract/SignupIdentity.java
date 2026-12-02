@@ -6,7 +6,7 @@ import java.util.UUID;
 public interface SignupIdentity {
     record Verified(UUID proofId, UUID challengeId, String email) {}
 
-    record Tokens(String accessToken, String refreshToken, Instant refreshExpiresAt) {}
+    record Tokens(String accessToken, int expiresIn, String refreshToken, Instant refreshExpiresAt) {}
 
     Verified verifyForSignup(String proof, Instant now);
 

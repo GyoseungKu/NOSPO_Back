@@ -168,6 +168,23 @@ class AiCreditsAndQuestionsTests {
     }
 
     @Test
+    void batchesSmallProviderChunksAndKeepsTheCompleteReplay() throws Exception {
+        var reader = member("USER");
+        var accepted = ask(reader, UUID.randomUUID(), "MANY_DELTAS");
+        assertThat(awaitStatus(reader, accepted, "SUCCEEDED").path("chargedCredits").asInt()).isOne();
+        String questionId = accepted.path("questionId").asString();
+        var question = id(UUID.fromString(questionId));
+        var deltas = db.queryForList("""
+                SELECT content FROM ai_question_delta WHERE question_id=? ORDER BY sequence_number
+                """, String.class, question);
+        assertThat(deltas.getFirst()).isEqualTo("가");
+        assertThat(deltas.size()).isBetween(4, 24);
+        assertThat(String.join("", deltas)).isEqualTo("가".repeat(720));
+        mvc.perform(get(QUESTIONS + "/" + questionId).header(BEARER, reader.token()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.answer").value("가".repeat(720)));
+    }
+
+    @Test
     void resultFromBeforeAccountWithdrawalCannotBeSavedAfterRecovery() throws Exception {
         var reader = member("USER");
         var release = new CountDownLatch(1);
@@ -360,7 +377,11 @@ class AiCreditsAndQuestionsTests {
                     exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
                     exchange.sendResponseHeaders(200, 0);
                     var output = exchange.getResponseBody();
-                    output.write("""
+                    if (request.contains("MANY_DELTAS")) {
+                        byte[] chunk = "data: {\"choices\":[{\"delta\":{\"content\":\"가\"}}]}\n\n"
+                                .getBytes(StandardCharsets.UTF_8);
+                        for (int i = 0; i < 720; i++) output.write(chunk);
+                    } else output.write("""
                             data: {"choices":[{"delta":{"content":"하린입니다. [00000000-0000-0000-0000-000000000103]"}}]}
 
                             """.getBytes(StandardCharsets.UTF_8));

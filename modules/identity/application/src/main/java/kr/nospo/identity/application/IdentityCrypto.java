@@ -8,5 +8,7 @@ public interface IdentityCrypto {
 
     String hashPassword(String password);
 
-    String accessToken(UUID member, UUID session, Instant issuedAt);
+    record AccessToken(String value, int expiresIn) {}
+
+    AccessToken accessToken(UUID member, UUID session, Instant issuedAt);
 }

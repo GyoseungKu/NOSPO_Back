@@ -103,7 +103,7 @@ public class AuthController {
                 .body(
                         ApiResponse.of(
                                 new AuthResult(
-                                        s.accessToken(), "Bearer", 900, member(s.member()))));
+                                        s.accessToken(), s.tokenType(), s.expiresIn(), member(s.member()))));
     }
 
     @Operation(summary = "액세스 토큰 갱신", description = "refreshToken 쿠키로 새 액세스 토큰을 발급하고 리프레시 토큰 쿠키를 교체합니다.")
@@ -124,9 +124,9 @@ public class AuthController {
                                         "accessToken",
                                         s.accessToken(),
                                         "tokenType",
-                                        "Bearer",
+                                        s.tokenType(),
                                         "expiresIn",
-                                        900)));
+                                        s.expiresIn())));
     }
 
     @Operation(summary = "로그아웃", description = "액세스 토큰의 세션 또는 refreshToken 쿠키에 해당하는 로그인을 종료하고 쿠키를 삭제합니다.")

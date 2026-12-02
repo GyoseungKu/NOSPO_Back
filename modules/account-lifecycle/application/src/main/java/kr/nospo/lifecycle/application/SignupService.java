@@ -98,7 +98,7 @@ public class SignupService {
                                                 previous.get().response(), scope + ":" + key),
                                         Completed.class);
                         members.get(completed.data().member().memberId());
-                        if (!completed.refreshExpiresAt().minusSeconds(1209600 - 900).isAfter(now))
+                        if (!completed.refreshExpiresAt().minusSeconds(1209600L - completed.data().expiresIn()).isAfter(now))
                             throw new ApiException(409, "SIGNUP_ALREADY_COMPLETED_LOGIN_REQUIRED");
                         return completed;
                     }
@@ -112,7 +112,7 @@ public class SignupService {
                             new SignupResult(
                                     tokens.accessToken(),
                                     "Bearer",
-                                    900,
+                                    tokens.expiresIn(),
                                     new SignupResult.Member(
                                             member.memberId(),
                                             member.nickname(),

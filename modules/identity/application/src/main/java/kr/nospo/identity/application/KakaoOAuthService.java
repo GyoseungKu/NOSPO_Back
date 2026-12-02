@@ -159,7 +159,7 @@ public class KakaoOAuthService {
                 loginStore.lockActiveMember(id);
                 var profile = members.get(id);
                 var tokens = identity.openSession(id, now);
-                var auth = new AuthResult(tokens.accessToken(), "Bearer", 900,
+                var auth = new AuthResult(tokens.accessToken(), "Bearer", tokens.expiresIn(),
                         new AuthResult.Member(id, profile.nickname(), identity.email(id), profile.phoneNumber(),
                                 false, profile.profileImageUrl(), methods.get(id).loginMethods(), profile.createdAt()));
                 return new Exchanged(Map.of("result", "LOGIN_SUCCESS", "auth", auth,

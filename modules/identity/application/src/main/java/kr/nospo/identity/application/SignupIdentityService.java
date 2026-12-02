@@ -61,8 +61,8 @@ public class SignupIdentityService implements SignupIdentity {
         UUID session = UUID.randomUUID();
         String refresh = secrets.token();
         store.createSession(member, session, UUID.randomUUID(), secrets.hash(refresh), now);
-        return new Tokens(
-                crypto.accessToken(member, session, now), refresh, now.plusSeconds(1209600));
+        var access = crypto.accessToken(member, session, now);
+        return new Tokens(access.value(), access.expiresIn(), refresh, now.plusSeconds(1209600));
     }
 
     public boolean sessionActive(UUID member, UUID session, Instant now) {

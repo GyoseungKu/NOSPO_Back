@@ -59,7 +59,7 @@ public class RecoveryService {
                 // Recheck after archive processing / term locks. Exactly the deadline is excluded.
                 store.complete(proof.operation(),clock.instant());
                 var tokens=sessions.openSession(proof.member(),clock.instant());
-                var result=new SignupResult(tokens.accessToken(),"Bearer",900,profiles.me(proof.member()));
+                var result=new SignupResult(tokens.accessToken(),"Bearer",tokens.expiresIn(),profiles.me(proof.member()));
                 return new SignupService.Completed(result,tokens.refreshToken(),tokens.refreshExpiresAt());
             } finally {
                 Arrays.fill(plaintext,(byte)0);parts.values().forEach(bytes->Arrays.fill(bytes,(byte)0));
