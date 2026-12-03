@@ -1,9 +1,11 @@
 package kr.nospo.ai.application;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -30,15 +32,17 @@ public class AiGraphs {
     private final MemberAccess members;
     private final AiCredits credits;
     private final ObjectMapper json;
+    private final AiGraphAnalysis analysis;
 
-    public AiGraphs(AiGraphStore store, AiBookContext books, AiQuestions scope,
-                    MemberAccess members, AiCredits credits, ObjectMapper json) {
+    AiGraphs(AiGraphStore store, AiBookContext books, AiQuestions scope,
+             MemberAccess members, AiCredits credits, ObjectMapper json, AiGraphAnalysis analysis) {
         this.store = store;
         this.books = books;
         this.scope = scope;
         this.members = members;
         this.credits = credits;
         this.json = json;
+        this.analysis = analysis;
     }
 
     public record Summary(UUID graphId, UUID bookId, Position generatedPosition, int wikiVersion, Instant createdAt,
@@ -90,6 +94,11 @@ public class AiGraphs {
         String payload = json.writeValueAsString(new Snapshot(snapshot.version(), nodes, List.of(), snapshot.relations()));
         if (payload.getBytes(StandardCharsets.UTF_8).length > MAX_WIKI_PAYLOAD_BYTES)
             throw new ApiException(503, "AI_UNAVAILABLE");
+        var evidence = analysis.evidence(snapshot, selected);
+        if (!evidence.isEmpty()) {
+            String enriched = json.writeValueAsString(new Snapshot(snapshot.version(), nodes, evidence, snapshot.relations()));
+            if (enriched.getBytes(StandardCharsets.UTF_8).length <= MAX_WIKI_PAYLOAD_BYTES) payload = enriched;
+        }
 
         credits.reserve(member);
         var graph = new Graph(UUID.randomUUID(), UUID.randomUUID(), member, bookId, source, requestedValue,
@@ -99,13 +108,23 @@ public class AiGraphs {
         return graph;
     }
 
+    public Map<UUID, String> analyze(UUID job) {
+        var graph = store.find(job, true).orElse(null);
+        if (graph == null || !"ANALYZING".equals(graph.status()) || members.state(graph.member())
+                .filter(owner -> owner.active() && owner.withdrawalGeneration() == graph.generation()).isEmpty()) return Map.of();
+        Duration remaining = Duration.between(scope.now(), graph.deadline()).minusSeconds(2);
+        var budget = Duration.ofSeconds(10);
+        return analysis.quotes(json.readValue(graph.payload(), Snapshot.class),
+                remaining.compareTo(budget) < 0 ? remaining : budget);
+    }
+
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public void process(UUID job) {
+    public void finish(UUID job, Map<UUID, String> quotes) {
         var initial = store.find(job, true).orElse(null);
         if (initial == null) return;
         var owner = members.lockState(initial.member()).orElse(null);
         var graph = store.find(job, true).orElse(null);
-        if (owner == null || graph == null || !"QUEUED".equals(graph.status())) return;
+        if (owner == null || graph == null || !"ANALYZING".equals(graph.status())) return;
 
         String error = null;
         String payload = null;
@@ -113,7 +132,10 @@ public class AiGraphs {
             error = "ACCOUNT_INACTIVE";
         } else if (graph.deadline().isAfter(scope.now())) {
             try {
-                payload = json.writeValueAsString(content(json.readValue(graph.payload(), Snapshot.class), graph));
+                var snapshot = json.readValue(graph.payload(), Snapshot.class);
+                payload = json.writeValueAsString(content(snapshot, graph, quotes));
+                if (!quotes.isEmpty() && payload.getBytes(StandardCharsets.UTF_8).length > MAX_WIKI_PAYLOAD_BYTES)
+                    payload = json.writeValueAsString(content(snapshot, graph, Map.of()));
                 if (payload.getBytes(StandardCharsets.UTF_8).length > MAX_WIKI_PAYLOAD_BYTES)
                     throw new IllegalStateException("Graph exceeds the output limit");
             } catch (RuntimeException failure) {
@@ -126,7 +148,7 @@ public class AiGraphs {
         store.finish(graph.id(), now, error == null ? payload : null, error);
     }
 
-    private static Content content(Snapshot snapshot, Graph graph) {
+    private static Content content(Snapshot snapshot, Graph graph, Map<UUID, String> quotes) {
         var nodes = snapshot.entities().stream()
                 .map(entity -> new Node(entity.id(), entity.type(), entity.name(), entity.imageUrl())).toList();
         Set<UUID> ids = nodes.stream().map(Node::id).collect(Collectors.toSet());
@@ -135,9 +157,15 @@ public class AiGraphs {
                 .filter(relation -> relation.sourcePosition() != null && inScope(relation.sourcePosition(), graph.position()))
                 .toList();
         return new Content(nodes, relations.stream()
-                .map(relation -> new Edge(relation.id(), relation.from(), relation.to(), relation.type(), relation.description()))
+                .map(relation -> new Edge(relation.id(), relation.from(), relation.to(), relation.type(),
+                        description(relation.description(), quotes.get(relation.id()))))
                 .toList(), relations.stream().map(relation ->
                         new Citation(relation.id(), relation.sourcePosition(), graph.version())).toList());
+    }
+
+    private static String description(String original, String quote) {
+        if (quote == null || (original != null && original.contains(quote))) return original;
+        return original == null || original.isBlank() ? quote : original + "\n근거: " + quote;
     }
 
     public Optional<Graph> job(UUID member, UUID id) {
@@ -189,7 +217,7 @@ public class AiGraphs {
     }
 
     private void checkVisible(UUID member, Graph graph) {
-        if ("QUEUED".equals(graph.status()) && members.state(member)
+        if (graph.pending() && members.state(member)
                 .filter(state -> state.active() && state.withdrawalGeneration() == graph.generation()).isEmpty())
             throw missing();
         scope.requireVisible(member, graph.book(), graph.position());

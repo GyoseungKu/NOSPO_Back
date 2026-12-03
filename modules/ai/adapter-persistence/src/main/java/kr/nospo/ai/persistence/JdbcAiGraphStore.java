@@ -62,6 +62,15 @@ class JdbcAiGraphStore implements AiGraphStore {
                 (row, index) -> uuid(row.getBytes(1)));
     }
 
+    public List<UUID> expiredAnalysis(Instant now) {
+        return db.query("SELECT job_id FROM ai_graph WHERE status='ANALYZING' AND deadline<=? ORDER BY deadline,job_id LIMIT 20",
+                (row, index) -> uuid(row.getBytes(1)), at(now));
+    }
+
+    public boolean startAnalysis(UUID job) {
+        return db.update("UPDATE ai_graph SET status='ANALYZING' WHERE job_id=? AND status='QUEUED'", id(job)) == 1;
+    }
+
     public void finish(UUID graph, Instant now, String payload, String error) {
         db.update("UPDATE ai_graph SET status=?,completed_at=?,payload=?,error_code=? WHERE graph_id=?",
                 error == null ? "SUCCEEDED" : "FAILED", at(now), payload, error, id(graph));

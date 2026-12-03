@@ -86,10 +86,10 @@ public class AiQuestionController {
         if (graph.isPresent()) {
             var g = graph.get();
             boolean success = "SUCCEEDED".equals(g.status());
-            return ApiResponse.of(new Job(g.job(), "GRAPH", g.status(), g.created(), g.completed(),
+            return ApiResponse.of(new Job(g.job(), "GRAPH", g.publicStatus(), g.created(), g.completed(),
                     success ? Map.of("graphId", g.id()) : null,
                     g.error() == null ? null : new Failure(g.error(), "관계도를 완료하지 못했습니다."),
-                    "QUEUED".equals(g.status()) ? 1 : 0, success ? 1 : 0, g.position(), g.version()));
+                    g.pending() ? 1 : 0, success ? 1 : 0, g.position(), g.version()));
         }
         var q = questions.visibleQuestion(member(jwt), jobId, true);
         int charged = charged(q);

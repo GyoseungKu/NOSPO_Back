@@ -11,6 +11,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -54,16 +55,30 @@ class OpenAiAnswerProvider implements AiAnswerProvider {
     @Override
     public void generate(String context, List<Turn> history, String question,
             Duration remaining, Consumer<String> delta) throws Exception {
-        if (!available() || remaining.isNegative() || remaining.isZero()) throw new IllegalStateException();
         var messages = new ArrayList<Map<String, String>>();
         messages.add(Map.of("role", "system", "content", INSTRUCTIONS + "\nAPPROVED BOOK DATA:\n" + context));
         for (Turn turn : history) messages.add(Map.of("role", turn.role(), "content", turn.content()));
         messages.add(Map.of("role", "user", "content", question));
+        stream(messages, 4096, false, remaining, delta);
+    }
+
+    @Override
+    public String generateJson(String instructions, String input, Duration remaining) throws Exception {
+        var output = new StringBuilder();
+        stream(List.of(Map.of("role", "system", "content", instructions), Map.of("role", "user", "content", input)),
+                2048, true, remaining, output::append);
+        return output.toString();
+    }
+
+    private void stream(List<Map<String, String>> messages, int maxTokens, boolean jsonOutput,
+            Duration remaining, Consumer<String> delta) throws Exception {
+        if (!available() || remaining.isNegative() || remaining.isZero()) throw new IllegalStateException();
+        Map<String, Object> payload = new HashMap<>(Map.of("model", model, "messages", messages, "stream", true,
+                "store", false, "max_completion_tokens", maxTokens));
+        if (jsonOutput) payload.put("response_format", Map.of("type", "json_object"));
         var request = HttpRequest.newBuilder(endpoint).timeout(remaining)
                 .header("Content-Type", "application/json").header("Accept", "text/event-stream")
-                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(
-                        Map.of("model", model, "messages", messages, "stream", true,
-                                "store", false, "max_completion_tokens", 4096))))
+                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload)))
                 .header("Authorization", "Bearer " + key);
 
         var subscription = new AtomicReference<Flow.Subscription>();

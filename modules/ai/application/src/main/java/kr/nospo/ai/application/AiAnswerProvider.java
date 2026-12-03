@@ -10,4 +10,5 @@ public interface AiAnswerProvider {
     boolean available();
     void generate(String approvedContext, List<Turn> history, String question,
                   Duration remaining, Consumer<String> delta) throws Exception;
+    String generateJson(String instructions, String input, Duration remaining) throws Exception;
 }

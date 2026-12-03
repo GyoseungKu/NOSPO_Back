@@ -49,6 +49,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class WikiBookAiIntegrationTests {
     private static HttpServer provider;
     private static final AtomicReference<String> upstream = new AtomicReference<>();
+    private static final AtomicReference<String> graphEvidence = new AtomicReference<>();
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate db;
     @Autowired ObjectMapper json;
@@ -69,12 +70,16 @@ class WikiBookAiIntegrationTests {
                 provider = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
                 provider.createContext("/v1/chat/completions", exchange -> {
                     try (exchange) {
-                        upstream.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                        String request = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                        upstream.set(request);
                         exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
                         exchange.sendResponseHeaders(200, 0);
+                        String response = request.contains("\"response_format\"") ? graphEvidence.getAndSet(null) : null;
+                        String content = response == null ? "기록에서 확인했습니다." : response;
+                        String event = new ObjectMapper().writeValueAsString(
+                                Map.of("choices", List.of(Map.of("delta", Map.of("content", content)))));
+                        exchange.getResponseBody().write(("data: " + event + "\n\n").getBytes(StandardCharsets.UTF_8));
                         exchange.getResponseBody().write("""
-                                data: {"choices":[{"delta":{"content":"기록에서 확인했습니다."}}]}
-
                                 data: {"choices":[{"delta":{},"finish_reason":"stop"}]}
 
                                 data: [DONE]
@@ -190,7 +195,9 @@ class WikiBookAiIntegrationTests {
         UUID wiki = UUID.randomUUID();
         UUID character = UUID.randomUUID();
         UUID organization = UUID.randomUUID();
-        String body = "본문".repeat(3_750);
+        UUID relation = UUID.randomUUID();
+        String quote = "사서는 도서관에 소속되어 있다.";
+        String body = quote + "본문".repeat(3_750);
         var entries = java.util.stream.IntStream.range(0, 3).mapToObj(i -> Map.of(
                 "entryId", UUID.randomUUID(), "title", "세부 항목 " + i, "content", body,
                 "revealAt", pos(10), "sourcePosition", pos(10))).toList();
@@ -200,7 +207,7 @@ class WikiBookAiIntegrationTests {
                         "entries", entries)),
                 "organizations", List.of(Map.of("entityId", organization, "kind", "ORGANIZATION", "firstRevealAt", pos(10),
                         "profiles", List.of(Map.of("name", "도서관", "revealAt", pos(10))))),
-                "relations", List.of(Map.of("relationId", UUID.randomUUID(), "type", "AFFILIATION",
+                "relations", List.of(Map.of("relationId", relation, "type", "AFFILIATION",
                         "from", Map.of("id", character, "type", "CHARACTER"), "to", Map.of("id", organization, "type", "ORGANIZATION"),
                         "description", "소속", "revealAt", pos(10), "sourcePosition", pos(10))));
         String serialized = json.writeValueAsString(snapshot);
@@ -209,14 +216,18 @@ class WikiBookAiIntegrationTests {
         db.update("INSERT INTO wiki_version(wiki_id,version,snapshot,published_at) VALUES (?,1,?,?)",
                 id(wiki), serialized, at(Instant.now()));
 
+        graphEvidence.set(json.writeValueAsString(Map.of("evidence", List.of(
+                Map.of("relationId", relation, "entryId", entries.getFirst().get("entryId"), "quote", "본문에 없는 문장"),
+                Map.of("relationId", relation, "entryId", entries.getFirst().get("entryId"), "quote", quote)))));
         var accepted = write("/api/v1/ai/graphs", reader, null, UUID.randomUUID(), Map.of("bookId", book), 202);
         var job = await(reader, text(accepted, "jobId"));
         String graphId = json.readTree(job.getResponse().getContentAsByteArray()).path("data").path("result").path("graphId").asString();
         mvc.perform(get("/api/v1/ai/graphs/" + graphId).with(as(reader))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.nodes.length()").value(2))
-                .andExpect(jsonPath("$.data.edges[0].description").value("소속"))
+                .andExpect(jsonPath("$.data.edges[0].description").value("소속\n근거: " + quote))
                 .andExpect(jsonPath("$.data.citations[0].sourcePosition.value").value(10));
         assertThat(db.queryForObject("SELECT balance FROM credit_wallet WHERE member_id=?", Integer.class, id(reader))).isEqualTo(4);
+        assertThat(upstream.get()).contains("json_object", quote).doesNotContain("공개 프로필");
 
         var question = write("/api/v1/ai/questions", reader, null, UUID.randomUUID(),
                 Map.of("bookId", book, "question", "사서는 어느 단체에 소속되어 있나요?"), 202);

@@ -23,7 +23,7 @@ Java 21과 MySQL 8.4가 필요합니다. MySQL에 로컬용 빈 데이터베이�
 | `KAKAO_CLIENT_ID`, `KAKAO_CLIENT_SECRET` | 카카오 로그인에 사용하는 REST API 키와 Secret. 책 검색은 동일 REST API 키 사용 |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `MAIL_FROM` | 메일 전송 설정. 로컬 메일 서버를 쓴다면 호스트와 포트를 직접 지정 |
 | `SMTP_AUTH`, `SMTP_STARTTLS`, `SMTP_STARTTLS_REQUIRED`, `MAIL_WORKER_ENABLED` | SMTP 인증·TLS와 메일 발송 워커 설정 |
-| `OPENAI_API_KEY`, `OPENAI_MODEL` | 실제 AI 질문에 사용. 모델 기본값은 `gpt-5-mini`. Wiki와 관계도에는 모델 키가 필요 없음 |
+| `OPENAI_API_KEY`, `OPENAI_MODEL` | AI 질문과 관계도 근거 보강에 사용. 모델 기본값은 `gpt-5-mini`. Wiki와 기본 관계도는 키 없이 사용 가능 |
 | `R2_ENABLED`, `R2_ENDPOINT`, `R2_REGION` | R2 연결 활성화(`true`), Cloudflare S3 API HTTPS 주소, 리전(기본값 `auto`) |
 | `R2_ACCESS_KEY`, `R2_SECRET_KEY` | R2 버킷에 접근하는 S3 API 자격 증명. 서버 환경 또는 Git에서 제외된 `env.properties`에 설정 |
 | `R2_BUCKET`, `R2_BASE_URL` | 이미지 버킷과 그 버킷에 연결된 HTTPS CDN 도메인 |

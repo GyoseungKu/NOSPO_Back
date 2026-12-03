@@ -40,7 +40,7 @@ class AiGraphController {
             @RequestBody GraphRequest input) {
         var graph = graphs.submit(AiQuestionController.member(jwt), key, input.bookId(),
                 input.position() == null ? null : input.position().parse(), input.regenerateFromGraphId());
-        return ApiResponse.of(new GraphAccepted(graph.job(), graph.position(), graph.version(), 1, graph.status()));
+        return ApiResponse.of(new GraphAccepted(graph.job(), graph.position(), graph.version(), 1, graph.publicStatus()));
     }
 
     @GetMapping("/ai/graphs/{graphId}")

@@ -66,6 +66,7 @@ class AiCreditsAndQuestionsTests {
         properties.add("nospo.ai.openai-url",
                 () -> "http://127.0.0.1:" + OPENAI.getAddress().getPort() + "/v1/chat/completions");
         properties.add("nospo.ai.openai-key", () -> "test-key");
+        properties.add("nospo.ai.openai-model", () -> "gpt-6.2-sol");
     }
 
     @AfterAll
@@ -122,7 +123,7 @@ class AiCreditsAndQuestionsTests {
         }
         String question = QUESTIONS + "/" + accepted.path("questionId").asString();
         awaitStatus(reader, accepted, "SUCCEEDED");
-        assertThat(upstreamRequest.get()).contains("test-key", "gpt-5-mini", "하린");
+        assertThat(upstreamRequest.get()).contains("test-key", "gpt-6.2-sol", "하린");
         var stream = mvc.perform(get(question + "/events").header(BEARER, reader.token()).header("Last-Event-ID", "1"))
                 .andExpect(request().asyncStarted()).andReturn();
         stream.getAsyncResult(10_000);
