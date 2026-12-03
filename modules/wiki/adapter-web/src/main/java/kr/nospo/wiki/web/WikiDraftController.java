@@ -16,6 +16,7 @@ import kr.nospo.wiki.application.WikiBookAccess.Unit;
 import kr.nospo.wiki.application.WikiStore.Mode;
 import kr.nospo.wiki.application.WikiDrafts;
 import kr.nospo.wiki.application.WikiDrafts.*;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -28,6 +29,7 @@ import static kr.nospo.wiki.application.WikiDrafts.etag;
 @SecurityRequirement(name = "bearerAuth")
 @RequestMapping("/api/v1")
 class WikiDraftController {
+    private static final CacheControl REVISION_CACHE_CONTROL = CacheControl.noStore().noTransform();
     private final WikiDrafts drafts;
     private final tools.jackson.databind.ObjectMapper json;
 
@@ -181,11 +183,14 @@ class WikiDraftController {
     }
 
     static ResponseEntity<?> edited(HttpStatus status, Edit result) {
-        if (status == HttpStatus.NO_CONTENT) return ResponseEntity.noContent().eTag(etag(result.revision())).build();
+        if (status == HttpStatus.NO_CONTENT) {
+            return ResponseEntity.noContent().cacheControl(REVISION_CACHE_CONTROL).eTag(etag(result.revision())).build();
+        }
         return response(status, result.data(), result.revision());
     }
 
     static <T> ResponseEntity<ApiResponse<T>> response(HttpStatus status, T body, long revision) {
-        return ResponseEntity.status(status).eTag(etag(revision)).body(ApiResponse.of(body));
+        return ResponseEntity.status(status).cacheControl(REVISION_CACHE_CONTROL)
+                .eTag(etag(revision)).body(ApiResponse.of(body));
     }
 }

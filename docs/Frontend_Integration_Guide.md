@@ -11,7 +11,7 @@
 | Bearer | 본인·관리자 API에 `Authorization: Bearer <accessToken>`을 보냅니다. |
 | 쿠키 | 로그인·가입·재발급·로그아웃·OAuth 교환과 관리자 공지 요청에 `credentials: "include"`를 사용합니다. |
 | CORS | `https://nospo.cloud`, `https://www.nospo.cloud`, `https://dev.nospo.cloud`를 백엔드 `AUTH_ALLOWED_ORIGINS`에 등록합니다. API 서버에서 Swagger를 실행하려면 `https://api.nospo.cloud`도 포함합니다. |
-| 파일 | multipart 필드명은 `file`입니다. `FormData`는 브라우저가 boundary를 포함한 `Content-Type`을 설정합니다. |
+| 파일 | 프로필·위키·공지 이미지의 multipart 필드명은 `file`입니다. 관리자 도서 표지 업로드는 `image`를 사용합니다. `FormData`는 브라우저가 boundary를 포함한 `Content-Type`을 설정합니다. |
 
 Access 토큰은 15분 유효합니다. Refresh 쿠키는 HttpOnly이고 `SameSite=Lax`, `Path=/api/v1/auth`를 사용합니다. 프론트와 API가 서로 다른 사이트에 있다면 CORS가 허용돼도 쿠키 전송이 제한될 수 있습니다. 쿠키가 필요한 운영 흐름은 동일 사이트 주소나 프론트의 동일 출처 API 프록시로 연결하고, 실제 브라우저에서 로그인 후 재발급을 확인합니다. [인증 구현 계약](Auth_API_Implementation.md)
 
@@ -134,8 +134,10 @@ export async function requestJson<T>(
    공개 인물 목록에서 아래 `sort` 값을 선택할 수 있습니다. 각 인물의 `affiliations`에는 조회 지점에서 유효한 `{ organizationId, name }`이 들어갑니다. `organizationId` 필터를 함께 사용할 수 있으며, 정렬·필터·조회 지점이 바뀌면 커서를 초기화합니다.
 2. 편집을 시작할 때 `GET /me/wiki/drafts?bookId=...`를 조회합니다. 초안 한 개는 이어 쓰고, 여러 개면 선택 화면을 엽니다. 새 수정 초안은 `POST /wiki/drafts`에 `mode: "UPDATE"`, `wikiId`, `baseWikiVersion`, `position`을 보냅니다. 첫 Wiki 초안에는 `mode: "CREATE"`를 씁니다.
 3. 인물·단체·프로필·세부 항목·관계는 최근 초안 `ETag`를 이어 사용합니다. 소속 관계는 현재 초안의 인물·단체 ID에서 선택합니다.
-4. 이미지의 `assetId`를 프로필 `imageAssetId`에 넣습니다. `POST /wiki/drafts/{draftId}/assets`가 반환한 새 `ETag`로 프로필을 저장합니다. 프로필 저장에 실패하면 해당 자산을 재사용하거나 미참조 상태에서 삭제합니다.
+4. `POST /wiki/drafts/{draftId}/assets`에는 같은 초안의 직전 편집 응답 또는 초안 상세 GET에서 받은 `ETag`를 따옴표째 `If-Match`로 보냅니다. 업로드의 `201` 응답에서 받은 새 `ETag`와 `assetId`로 프로필의 `imageAssetId`를 저장합니다. 업로드나 프로필 저장이 `412 VERSION_MISMATCH`면 초안 상세를 다시 읽고 현재 내용과 비교해 재시도합니다. 업로드가 성공했다면 받은 `assetId`를 재사용합니다.
 5. 미저장 변경을 폐기할 때는 화면의 로컬 상태를 비웁니다. 저장된 서버 초안 삭제는 별도 동작입니다. 일부 요청만 성공했다면 성공한 항목과 다시 저장할 항목을 표시합니다.
+
+초안 편집과 검수의 `If-Match`에는 `"0"`처럼 강한 ETag를 사용합니다. 같은 숫자라도 `W/"0"`은 `412 VERSION_MISMATCH`를 반환합니다. 위키 응답은 `Cache-Control: no-store, no-transform`을 보내므로 운영 프록시를 거친 상세 조회에서도 강한 ETag가 유지되는지 확인합니다.
 
 | 정렬 항목 | `sort` 값 |
 | --- | --- |
@@ -155,9 +157,9 @@ export async function requestJson<T>(
 - 작성자는 `POST /wiki/drafts/{draftId}/submissions`에 `If-Match`와 UUID 키를 보내 제출합니다. 제출본은 고정되고 상태는 `PENDING`으로 바뀝니다.
 - `GET /me/wiki/submissions`와 `GET /wiki/submissions/{submissionId}`로 내역을 읽습니다. 수정 요청에는 `POST /wiki/submissions/{submissionId}/revision-drafts`를 사용합니다. `200`이면 기존 초안, `201`이면 새 초안입니다.
 - 관리자는 `GET /admin/wiki/submissions/{submissionId}`의 검수용 `ETag`를 사용합니다. 같은 경로 아래의 `/diff`에서 `baseVersion`, `currentVersion`, `versionConflict`, `changes`를 읽습니다.
-- 관리자의 `/approve`, `/request-changes`, `/reject`에는 검수용 `If-Match`와 UUID 키를 보냅니다. 첫 승인 예시는 `{ "rewardAmount": 0, "rewardReason": "공개 범위 확인", "expectedWikiVersion": 0 }`입니다.
+- 관리자의 `/approve`, `/request-changes`, `/reject`에는 검수용 `If-Match`와 UUID 키를 보냅니다. 승인 요청의 `expectedWikiVersion`에는 `/diff`에서 읽은 현재 공개 버전을 넣습니다. 첫 승인은 `0`을 보내 버전 `1`을 발행합니다. 버전 `1`의 수정 초안은 `baseWikiVersion: 1`과 `expectedWikiVersion: 1`을 사용하고, 성공 응답의 `publishedWikiVersion`이 `2`입니다. 두 값이 현재 공개 버전과 다르면 `409 WIKI_VERSION_CONFLICT`가 반환됩니다.
 
-승인 후 Wiki 버전과 공개 조회를 갱신합니다. 진도가 낮아지거나 서재에서 삭제한 뒤에는 이전 범위의 Wiki·AI 캐시를 화면에서 제거하고 서버 범위를 다시 적용합니다.
+승인 후 Wiki 버전과 공개 조회를 갱신합니다. 인물·단체 목록은 항상 최신 승인 버전을 사용하므로 이전 버전의 목록 커서를 버리고 첫 페이지부터 요청합니다. `positionValue`는 독서 위치이며, 생략하면 회원의 현재 진도를 적용합니다. 요청 위치가 현재 진도보다 높으면 `422 POSITION_EXCEEDS_CURRENT`를 반환합니다. 진도가 낮아지거나 서재에서 삭제한 뒤에는 이전 범위의 Wiki·AI 캐시를 화면에서 제거하고 서버 범위를 다시 적용합니다.
 
 ## AI 질문과 관계도
 

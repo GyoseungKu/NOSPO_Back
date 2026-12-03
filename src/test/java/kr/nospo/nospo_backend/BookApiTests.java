@@ -65,6 +65,7 @@ class BookApiTests {
 
     @Test
     void onlyAdminsReplaceCoversAndFailedR2WritesPreserveAllBookResponses() throws Exception {
+        configureTerms();
         String key = UUID.randomUUID().toString();
         UUID book = importer.importEdition(new WebNovelImport.Novel(null, metadata(key, "Cover fixture", null), List.of()));
         String endpoint = "/api/v1/admin/books/" + book + "/cover";
@@ -90,6 +91,11 @@ class BookApiTests {
             return url;
         });
         mvc.perform(multipart(HttpMethod.PUT, endpoint).file(part).header("Authorization", admin.bearer()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.coverUrl").value(url));
+        var pngBytes = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(2, 2, BufferedImage.TYPE_INT_ARGB), "png", pngBytes);
+        var png = new MockMultipartFile("image", "cover.png", "image/png", pngBytes.toByteArray());
+        mvc.perform(multipart(HttpMethod.PUT, endpoint).file(png).header("Authorization", admin.bearer()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.coverUrl").value(url));
         mvc.perform(post("/api/v1/me/shelf").header("Authorization", normal.bearer()).contentType("application/json")
                 .content("{\"bookId\":\"" + book + "\",\"position\":{\"unit\":\"EPISODE\",\"value\":0}}"))

@@ -153,6 +153,48 @@ class WikiDraftApiTests {
     }
 
     @Test
+    void updateApprovalUsesTheCurrentVersionAndPublishesBothListsAtTheNextVersion() throws Exception {
+        UUID wiki = UUID.randomUUID();
+        UUID character = UUID.randomUUID();
+        UUID organization = UUID.randomUUID();
+        store.insertWiki(wiki, book);
+        var first = Map.of(
+                "characters", List.of(Map.of("entityId", character, "kind", "CHARACTER", "firstRevealAt", position(10),
+                        "profiles", List.of(Map.of("profileId", UUID.randomUUID(), "name", "하린", "revealAt", position(10))))),
+                "organizations", List.of(Map.of("entityId", organization, "kind", "ORGANIZATION", "firstRevealAt", position(10),
+                        "profiles", List.of(Map.of("profileId", UUID.randomUUID(), "name", "도서관", "revealAt", position(10))))));
+        store.insertVersion(new WikiStore.PublishedVersion(wiki, book, 1, json.writeValueAsString(first), Instant.now()));
+
+        var draft = postJson(DRAFTS, owner, null, Map.of("bookId", book, "mode", "UPDATE", "position", position(30),
+                "wikiId", wiki, "baseWikiVersion", 1));
+        String path = DRAFTS + "/" + data(draft).path("draftId").asString();
+        var updated = postJson(path + "/characters", owner, tag(draft),
+                Map.of("firstRevealAt", position(20), "profile", profile(20, "나린")));
+        var submission = submit(path, tag(updated), UUID.randomUUID());
+        String review = "/api/v1/admin/wiki/submissions/" + data(submission).path("submissionId").asString();
+        String reviewTag = tag(mvc.perform(get(review).with(member(admin))).andExpect(status().isOk()).andReturn());
+        mvc.perform(post(review + "/approve").with(member(admin)).header("If-Match", reviewTag)
+                        .header("Idempotency-Key", UUID.randomUUID()).contentType("application/json")
+                        .content(json.writeValueAsString(Map.of("rewardAmount", 0, "rewardReason", "검수 완료", "expectedWikiVersion", 2))))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.error.code").value("WIKI_VERSION_CONFLICT"));
+        mvc.perform(post(review + "/approve").with(member(admin)).header("If-Match", reviewTag)
+                        .header("Idempotency-Key", UUID.randomUUID()).contentType("application/json")
+                        .content(json.writeValueAsString(Map.of("rewardAmount", 0, "rewardReason", "검수 완료", "expectedWikiVersion", 1))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.publishedWikiVersion").value(2));
+
+        String wikiPath = "/api/v1/books/" + book + "/wiki";
+        mvc.perform(get(wikiPath + "/characters").with(member(owner)).param("positionValue", "30"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.wikiVersion").value(2))
+                .andExpect(jsonPath("$.data.items.length()").value(2));
+        mvc.perform(get(wikiPath + "/organizations").with(member(owner)).param("positionValue", "30"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.wikiVersion").value(2))
+                .andExpect(jsonPath("$.data.items[0].entityId").value(organization.toString()));
+        mvc.perform(get(wikiPath + "/characters").with(member(owner)).param("positionValue", "30")
+                        .param("cursor", "1:" + character))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error.code").value("INVALID_CURSOR"));
+    }
+
+    @Test
     void zeroRewardApprovalPublishesOnceAndHidesFutureRelationsAndImages() throws Exception {
         var objects = new java.util.HashMap<String, byte[]>();
         when(privateImages.enabled()).thenReturn(true);
@@ -190,9 +232,20 @@ class WikiDraftApiTests {
                     "png", bytes);
             png = bytes.toByteArray();
         }
+        mvc.perform(multipart(path + "/assets").file("file", png).with(member(owner))
+                        .header("If-Match", tag(first)))
+                .andExpect(status().isPreconditionFailed()).andExpect(jsonPath("$.error.code").value("VERSION_MISMATCH"));
+        var currentDraft = mvc.perform(get(path).with(member(owner)))
+                .andExpect(status().isOk())
+                .andExpect(header().string("ETag", tag(organization)))
+                .andExpect(header().string("Cache-Control", "no-store, no-transform")).andReturn();
+        mvc.perform(multipart(path + "/assets").file("file", png).with(member(owner))
+                        .header("If-Match", "W/" + tag(currentDraft)))
+                .andExpect(status().isPreconditionFailed()).andExpect(jsonPath("$.error.code").value("VERSION_MISMATCH"));
         var upload = mvc.perform(multipart(path + "/assets").file("file", png).with(member(owner))
-                        .header("If-Match", tag(organization)))
-                .andExpect(status().isCreated()).andReturn();
+                        .header("If-Match", tag(currentDraft)))
+                .andExpect(status().isCreated())
+                .andExpect(header().string("Cache-Control", "no-store, no-transform")).andReturn();
         String asset = data(upload).path("assetId").asString();
         String key = db.queryForObject("SELECT r2_key FROM wiki_asset WHERE asset_id=? AND image_bytes IS NULL",
                 String.class, id(UUID.fromString(asset)));
