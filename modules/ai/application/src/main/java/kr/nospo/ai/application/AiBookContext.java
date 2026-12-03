@@ -9,6 +9,8 @@ import java.util.UUID;
  * Both question and graph workers can consume a snapshot pinned at admission.
  */
 public interface AiBookContext {
+    int MAX_WIKI_PAYLOAD_BYTES = 100_000;
+
     enum Unit { PAGE, EPISODE }
     record Position(Unit unit, int value) {}
     record Book(Unit unit, Integer totalUnits) {}

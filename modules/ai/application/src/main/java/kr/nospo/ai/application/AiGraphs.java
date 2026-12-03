@@ -84,8 +84,11 @@ public class AiGraphs {
         }
         Snapshot snapshot = books.visibleSnapshot(bookId, selected)
                 .orElseThrow(() -> new ApiException(409, "WIKI_NOT_AVAILABLE"));
-        String payload = json.writeValueAsString(snapshot);
-        if (payload.getBytes(StandardCharsets.UTF_8).length > 60_000)
+        var nodes = snapshot.entities().stream()
+                .map(entity -> new Entity(entity.id(), entity.type(), entity.name(), null, entity.imageUrl()))
+                .toList();
+        String payload = json.writeValueAsString(new Snapshot(snapshot.version(), nodes, List.of(), snapshot.relations()));
+        if (payload.getBytes(StandardCharsets.UTF_8).length > MAX_WIKI_PAYLOAD_BYTES)
             throw new ApiException(503, "AI_UNAVAILABLE");
 
         credits.reserve(member);
@@ -111,7 +114,7 @@ public class AiGraphs {
         } else if (graph.deadline().isAfter(scope.now())) {
             try {
                 payload = json.writeValueAsString(content(json.readValue(graph.payload(), Snapshot.class), graph));
-                if (payload.getBytes(StandardCharsets.UTF_8).length > 60_000)
+                if (payload.getBytes(StandardCharsets.UTF_8).length > MAX_WIKI_PAYLOAD_BYTES)
                     throw new IllegalStateException("Graph exceeds the output limit");
             } catch (RuntimeException failure) {
                 error = "AI_GENERATION_FAILED";

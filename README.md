@@ -36,7 +36,7 @@ openssl rand -base64 32
 sh gradlew bootRun
 ```
 
-Windows에서는 `gradlew.bat bootRun`을 사용합니다. 기본 포트는 8080입니다. Flyway가 스키마를 적용합니다. 통합 마이그레이션은 V20까지 적용하며 V20은 이미지 객체 키와 삭제 대기열을 추가합니다.
+Windows에서는 `gradlew.bat bootRun`을 사용합니다. 기본 포트는 8080입니다. Flyway가 스키마를 적용합니다. V20은 이미지 객체 키와 삭제 대기열을 추가하고, V21은 AI 질문과 관계도의 위키 데이터 저장 컬럼을 확장합니다.
 
 ### R2 이미지 업로드
 

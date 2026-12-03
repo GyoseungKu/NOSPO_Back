@@ -82,7 +82,7 @@ public class AiQuestions {
         var snapshot = books.visibleSnapshot(bookId, selected)
                 .orElseThrow(() -> new ApiException(409, "WIKI_NOT_AVAILABLE"));
         String context = json.writeValueAsString(snapshot);
-        if (context.getBytes(StandardCharsets.UTF_8).length > 60_000)
+        if (context.getBytes(StandardCharsets.UTF_8).length > MAX_WIKI_PAYLOAD_BYTES)
             throw new ApiException(503, "AI_UNAVAILABLE");
         UUID conversationId = conversation == null ? UUID.randomUUID() : conversation;
         if (conversation == null) {

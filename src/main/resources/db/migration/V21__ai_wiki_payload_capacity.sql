@@ -1,0 +1,2 @@
+ALTER TABLE ai_question MODIFY COLUMN wiki_context MEDIUMTEXT;
+ALTER TABLE ai_graph MODIFY COLUMN payload MEDIUMTEXT;

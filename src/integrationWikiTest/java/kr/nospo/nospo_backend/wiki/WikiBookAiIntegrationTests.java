@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -26,6 +27,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import static kr.nospo.support.SqlIds.*;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -170,6 +172,75 @@ class WikiBookAiIntegrationTests {
         await(reader, text(question, "jobId"));
         assertThat(upstream.get()).contains("별빛 사서 하린").doesNotContain("숨겨진 도서관장");
         assertThat(db.queryForObject("SELECT balance FROM credit_wallet WHERE member_id=?", Integer.class, id(reader))).isEqualTo(5);
+    }
+
+    @Test
+    void acceptsLargerWikiContextsAndStoresLargerGraphResults() throws Exception {
+        UUID reader = member("USER");
+        signup.grant(reader, Instant.now());
+        UUID book = UUID.randomUUID();
+        db.update("""
+                INSERT INTO book_edition(book_id,book_type,title,source,source_item_id,total_units)
+                VALUES (?,'WEB_NOVEL','관계도 검증 판본','TEST',?,100)
+                """, id(book), id(book));
+        db.update("INSERT INTO book_progress(member_id,book_id,current_value,highest_value,revision) VALUES (?,?,30,30,0)",
+                id(reader), id(book));
+        db.update("INSERT INTO book_shelf(member_id,book_id,added_at) VALUES (?,?,?)", id(reader), id(book), at(Instant.now()));
+
+        UUID wiki = UUID.randomUUID();
+        UUID character = UUID.randomUUID();
+        UUID organization = UUID.randomUUID();
+        String body = "본문".repeat(3_750);
+        var entries = java.util.stream.IntStream.range(0, 3).mapToObj(i -> Map.of(
+                "entryId", UUID.randomUUID(), "title", "세부 항목 " + i, "content", body,
+                "revealAt", pos(10), "sourcePosition", pos(10))).toList();
+        var snapshot = Map.of(
+                "characters", List.of(Map.of("entityId", character, "kind", "CHARACTER", "firstRevealAt", pos(10),
+                        "profiles", List.of(Map.of("name", "사서", "description", "공개 프로필", "revealAt", pos(10))),
+                        "entries", entries)),
+                "organizations", List.of(Map.of("entityId", organization, "kind", "ORGANIZATION", "firstRevealAt", pos(10),
+                        "profiles", List.of(Map.of("name", "도서관", "revealAt", pos(10))))),
+                "relations", List.of(Map.of("relationId", UUID.randomUUID(), "type", "AFFILIATION",
+                        "from", Map.of("id", character, "type", "CHARACTER"), "to", Map.of("id", organization, "type", "ORGANIZATION"),
+                        "description", "소속", "revealAt", pos(10), "sourcePosition", pos(10))));
+        String serialized = json.writeValueAsString(snapshot);
+        assertThat(serialized.getBytes(StandardCharsets.UTF_8).length).isBetween(65_536, 100_000);
+        db.update("INSERT INTO wiki(wiki_id,book_id) VALUES (?,?)", id(wiki), id(book));
+        db.update("INSERT INTO wiki_version(wiki_id,version,snapshot,published_at) VALUES (?,1,?,?)",
+                id(wiki), serialized, at(Instant.now()));
+
+        var accepted = write("/api/v1/ai/graphs", reader, null, UUID.randomUUID(), Map.of("bookId", book), 202);
+        var job = await(reader, text(accepted, "jobId"));
+        String graphId = json.readTree(job.getResponse().getContentAsByteArray()).path("data").path("result").path("graphId").asString();
+        mvc.perform(get("/api/v1/ai/graphs/" + graphId).with(as(reader))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.nodes.length()").value(2))
+                .andExpect(jsonPath("$.data.edges[0].description").value("소속"))
+                .andExpect(jsonPath("$.data.citations[0].sourcePosition.value").value(10));
+        assertThat(db.queryForObject("SELECT balance FROM credit_wallet WHERE member_id=?", Integer.class, id(reader))).isEqualTo(4);
+
+        var question = write("/api/v1/ai/questions", reader, null, UUID.randomUUID(),
+                Map.of("bookId", book, "question", "사서는 어느 단체에 소속되어 있나요?"), 202);
+        await(reader, text(question, "jobId"));
+        assertThat(upstream.get().getBytes(StandardCharsets.UTF_8).length).isGreaterThan(65_535);
+
+        var largeGraphSnapshot = (ObjectNode) json.readTree(serialized);
+        String description = "관계".repeat(12_000);
+        ((ObjectNode) largeGraphSnapshot.path("relations").get(0)).put("description", description);
+        db.update("INSERT INTO wiki_version(wiki_id,version,snapshot,published_at) VALUES (?,2,?,?)",
+                id(wiki), json.writeValueAsString(largeGraphSnapshot), at(Instant.now()));
+        var rejected = write("/api/v1/ai/questions", reader, null, UUID.randomUUID(),
+                Map.of("bookId", book, "question", "사서는 어느 단체에 소속되어 있나요?"), 503);
+        assertThat(json.readTree(rejected.getResponse().getContentAsByteArray()).path("error").path("code").asString())
+                .isEqualTo("AI_UNAVAILABLE");
+        var largeGraph = write("/api/v1/ai/graphs", reader, null, UUID.randomUUID(), Map.of("bookId", book), 202);
+        var largeGraphJob = await(reader, text(largeGraph, "jobId"));
+        String largeGraphId = json.readTree(largeGraphJob.getResponse().getContentAsByteArray())
+                .path("data").path("result").path("graphId").asString();
+        var result = mvc.perform(get("/api/v1/ai/graphs/" + largeGraphId).with(as(reader)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.wikiVersion").value(2)).andReturn();
+        var edge = json.readTree(result.getResponse().getContentAsByteArray()).path("data").path("edges").get(0);
+        assertThat(edge.path("description").asString()).isEqualTo(description);
+        assertThat(db.queryForObject("SELECT balance FROM credit_wallet WHERE member_id=?", Integer.class, id(reader))).isEqualTo(2);
     }
 
     private UUID member(String role) {
