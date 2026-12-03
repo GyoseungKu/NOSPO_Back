@@ -111,7 +111,7 @@ sh gradlew bootRun --args='--spring.profiles.active=ai-local'
 ## 테스트
 
 ```sh
-# Docker 없이 전체 회귀
+# MySQL 전용 테스트를 제외하고 회귀 실행
 sh gradlew test -PskipMysql
 
 # Docker를 실행한 뒤 MySQL Testcontainers까지 포함
@@ -120,5 +120,7 @@ sh gradlew test bootJar
 # Swagger와 주요 API 선별 검증
 sh gradlew :test --tests '*SwaggerUiTests' --tests '*AdminTermsApiTests' --tests '*WikiDraftApiTests' --tests '*AiCreditsAndQuestionsTests'
 ```
+
+Docker를 사용할 수 없는 환경에서 기본 `test`를 실행하면 MySQL Testcontainers 테스트는 건너뜁니다. MySQL 검증이 필요한 배포 전에는 Docker를 실행한 상태에서 해당 테스트가 실제로 수행됐는지 리포트에서 확인합니다.
 
 별도의 빈 MySQL에서 Book·Wiki·AI 통합을 검증하려면 `NOSPO_WIKI_TEST_MYSQL_URL`, `NOSPO_WIKI_TEST_MYSQL_USER`, `NOSPO_WIKI_TEST_MYSQL_PASSWORD`를 설정하고 `sh gradlew :test --tests 'kr.nospo.nospo_backend.wiki.WikiBookAiIntegrationTests'`를 실행합니다. 이 테스트는 마이그레이션을 적용하고 테스트 데이터를 씁니다. 질문과 메일 테스트는 대체 응답을 사용합니다.

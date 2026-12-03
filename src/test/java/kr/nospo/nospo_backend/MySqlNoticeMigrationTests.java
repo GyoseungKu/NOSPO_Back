@@ -18,7 +18,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mysql.MySQLContainer;
 import tools.jackson.databind.ObjectMapper;
 
-@Testcontainers
+@Testcontainers(disabledWithoutDocker = true)
 class MySqlNoticeMigrationTests {
     @Container
     static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.7");

@@ -20,7 +20,7 @@ import java.util.*;
 import java.util.concurrent.*;
 
 /** Required Docker, isolated MySQL only: never run destructive purge tests against H2 or a developer DB. */
-@Testcontainers
+@Testcontainers(disabledWithoutDocker = true)
 class MySqlPurgeTests extends RecoveryTests {
     @Container static final MySQLContainer MYSQL=new MySQLContainer("mysql:8.4.7");
     @DynamicPropertySource static void database(DynamicPropertyRegistry p) {

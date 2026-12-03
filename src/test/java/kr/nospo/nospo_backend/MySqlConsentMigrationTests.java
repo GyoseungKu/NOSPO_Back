@@ -15,7 +15,7 @@ import java.time.Instant;
 import java.util.*;
 
 /** Required isolated MySQL; no developer database is ever used. */
-@Testcontainers
+@Testcontainers(disabledWithoutDocker = true)
 class MySqlConsentMigrationTests {
     @Container static final MySQLContainer MYSQL=new MySQLContainer("mysql:8.4.7");
 

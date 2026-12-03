@@ -13,7 +13,7 @@ import org.testcontainers.mysql.MySQLContainer;
 import java.util.UUID;
 
 /** Required Docker; all databases and external identity adapters are isolated fixtures. */
-@Testcontainers
+@Testcontainers(disabledWithoutDocker = true)
 class MySqlConsentHistoryTests extends ConsentHistoryTests {
     @Container static final MySQLContainer MYSQL=new MySQLContainer("mysql:8.4.7");
     @DynamicPropertySource static void database(DynamicPropertyRegistry p) {
